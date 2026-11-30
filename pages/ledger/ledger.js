@@ -13,6 +13,7 @@ import { loadData, onDataRefresh, state } from "../../src/core/store.js";
 import { ACCOUNT_TYPE_LABELS, AMOUNT_EPSILON } from "../../src/accounting/constants.js";
 import { isDebitNormal } from "../../src/accounting/rules.js";
 import { compareAccounts } from "../../src/accounting/accounts.js";
+import { getEntrySortTime } from "../../src/accounting/posting.js";
 import { notifyError, notifySuccess } from "../../src/components/notifications.js";
 import { createMonthFilter, getInitialMonthRange } from "../../src/components/month-filter.js";
 import { buildCsv } from "../../src/utils/csv.js";
@@ -42,7 +43,7 @@ try {
 }
 
 /**
- * ดัชนีรายการของแต่ละบัญชี เรียงตามวันที่
+ * ดัชนีรายการของแต่ละบัญชี เรียงตามวันที่ → เวลา → id (ลำดับการสร้าง)
  * @type {Map<string, Array<{ entry: object, line: object, isoDate: string }>>}
  */
 let postingsByAccountId = new Map();
@@ -57,10 +58,12 @@ function buildPostingIndex() {
     entry.lines.forEach((line) => {
       if (!line.accountId) return;
       if (!postingsByAccountId.has(line.accountId)) postingsByAccountId.set(line.accountId, []);
-      postingsByAccountId.get(line.accountId).push({ entry, line, isoDate });
+      postingsByAccountId.get(line.accountId).push({ entry, line, isoDate, time: getEntrySortTime(entry) });
     });
   });
-  postingsByAccountId.forEach((postings) => postings.sort((left, right) => left.isoDate.localeCompare(right.isoDate)));
+  postingsByAccountId.forEach((postings) => postings.sort((left, right) => left.isoDate.localeCompare(right.isoDate)
+    || left.time.localeCompare(right.time)
+    || String(left.entry.id).localeCompare(String(right.entry.id))));
 }
 
 /** จัดกลุ่มบัญชีตามหมวด (หมวดที่ไม่รู้จักต่อท้าย) */

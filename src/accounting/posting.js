@@ -10,7 +10,7 @@ import { state } from "../core/store.js";
 import { createId } from "../utils/id.js";
 import { AMOUNT_EPSILON } from "./constants.js";
 import { findAccountById, findAccountForRole } from "./accounts.js";
-import { createDocumentNumber, getEntryDocumentPrefix } from "./journal.js";
+import { createDocumentNumber, getEntryDocumentPrefix, getEntrySortTime } from "./journal.js";
 
 /**
  * ปัดเศษเป็นทศนิยม 2 ตำแหน่ง (หน่วยสตางค์)
@@ -176,15 +176,27 @@ export function upsertJournalEntry(entries, { entryId, date, desc, lines, source
   return newEntryId;
 }
 
+export { getEntrySortTime };
+
 /**
- * เรียงรายการตามวันที่ (ถ้าวันเดียวกัน เรียงตาม id ซึ่งสะท้อนลำดับการสร้าง)
+ * เปรียบเทียบสองรายการตาม วันที่ → เวลา → id (ลำดับการสร้าง)
+ * @param {object} leftEntry
+ * @param {object} rightEntry
+ * @returns {number}
+ */
+export function compareEntriesByDateTime(leftEntry, rightEntry) {
+  return String(leftEntry.date || "").localeCompare(String(rightEntry.date || ""))
+    || getEntrySortTime(leftEntry).localeCompare(getEntrySortTime(rightEntry))
+    || String(leftEntry.id).localeCompare(String(rightEntry.id));
+}
+
+/**
+ * เรียงรายการตามวันที่ ถ้าวันเดียวกันเรียงตามเวลา แล้วตาม id ซึ่งสะท้อนลำดับการสร้าง
  * @param {Array<object>} entries
  * @returns {Array<object>} อาร์เรย์เดิม (เรียงในที่)
  */
 export function sortEntriesByDate(entries) {
-  return entries.sort((leftEntry, rightEntry) =>
-    String(leftEntry.date || "").localeCompare(String(rightEntry.date || ""))
-    || String(leftEntry.id).localeCompare(String(rightEntry.id)));
+  return entries.sort(compareEntriesByDateTime);
 }
 
 /**

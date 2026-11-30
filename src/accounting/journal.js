@@ -121,6 +121,17 @@ export function getLockedPeriodMessage() {
  * @returns {{ entries: object[], changedCount: number, monthCount: number, skippedLockedMonths: string[],
  *             descriptionUpdates: number }}
  */
+/**
+ * เวลาของรายการแบบ HH:MM:SS สำหรับใช้เรียง (ไม่มีเวลา → ว่าง ซึ่งเรียงก่อนรายการที่มีเวลา)
+ * @param {object} entry
+ * @returns {string}
+ */
+export function getEntrySortTime(entry) {
+  const match = String(entry?.time || "").match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+  if (!match) return "";
+  return `${match[1].padStart(2, "0")}:${match[2]}:${match[3] || "00"}`;
+}
+
 export function planDocumentNumberRepair(entries) {
   const monthOf = (entry) => (toIsoDate(entry.date) || "").slice(0, 7).replace("-", "");
   /** รหัสเอกสารของรายการ: ยังไม่มีเลขที่ / เลขอัตโนมัติ → ตามบัญชีบรรทัดที่ 1 (แก้ JV ที่ควรเป็น CUS/SUB) / เลขรูปแบบอื่น → null (ไม่แตะ) */
@@ -161,6 +172,7 @@ export function planDocumentNumberRepair(entries) {
   groups.forEach(({ prefix, month, items }) => {
     if (lockedMonths.has(month)) return;
     items.sort((left, right) => (toIsoDate(left.entry.date) || "").localeCompare(toIsoDate(right.entry.date) || "")
+      || getEntrySortTime(left.entry).localeCompare(getEntrySortTime(right.entry))
       || sequenceOf(left.entry, prefix, month) - sequenceOf(right.entry, prefix, month)
       || String(left.entry.createdAt || "").localeCompare(String(right.entry.createdAt || ""))
       || left.index - right.index);

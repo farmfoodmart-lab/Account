@@ -38,7 +38,7 @@ import {
   getLockedPeriodMessage,
   isDateLocked,
 } from "../../src/accounting/journal.js";
-import { roundMoney } from "../../src/accounting/posting.js";
+import { getEntrySortTime, roundMoney } from "../../src/accounting/posting.js";
 import { getControlAccountType } from "../../src/accounting/subledger.js";
 import { notifyError, notifySuccess, notify } from "../../src/components/notifications.js";
 import { createMonthFilter, getInitialMonthRange } from "../../src/components/month-filter.js";
@@ -1214,9 +1214,10 @@ function renderEntryList() {
     return;
   }
 
-  // ล่าสุดอยู่บน: เรียงวันที่จากใหม่ไปเก่า แล้วตามเลขที่เอกสาร
+  // ล่าสุดอยู่บน: เรียงวันที่จากใหม่ไปเก่า แล้วตามเวลา แล้วตามเลขที่เอกสาร
   const sortedEntries = filteredEntries.slice().sort((leftEntry, rightEntry) =>
     (toIsoDate(rightEntry.date) || "").localeCompare(toIsoDate(leftEntry.date) || "")
+    || getEntrySortTime(rightEntry).localeCompare(getEntrySortTime(leftEntry))
     || String(rightEntry.docNo || "").localeCompare(String(leftEntry.docNo || ""), "th-TH", { numeric: true }));
   const visibleEntries = sortedEntries.slice(0, visibleEntryLimit);
   const sumLines = (field) => visibleEntries.reduce(
