@@ -102,6 +102,7 @@ export function createDefaultState() {
       accountMap: {},   // บัญชีที่ผู้ใช้กำหนดเองสำหรับลงบัญชีอัตโนมัติ { role: accountId }
       journalAccountSearch: false, // สมุดรายวัน: ช่องบัญชีพิมพ์ค้นหาได้ (false = เลือกจากรายการอย่างเดียว)
       journalPartyListOnFocus: true, // สมุดรายวัน: โฟกัสช่องชื่อลูกค้าแล้วแสดงรายการตัวเลือกทันที (false = แสดงเมื่อพิมพ์)
+      journalDueDateRequired: true, // สมุดรายวัน: บังคับกรอกวันครบกำหนด
     },
   };
 }
@@ -211,7 +212,7 @@ export function setSyncStatus(text, isError = false, percent = null) {
 /* นับทุกคำขอที่ส่งไป Firestore ระหว่างงานหนึ่ง แล้วแสดง "เสร็จแล้วกี่ %"  */
 /* ------------------------------------------------------------------ */
 
-/** @type {{ label: string, total: number, done: number, expected: number, shownPercent: number } | null} */
+/** @type {{ label: string, total: number, done: number, expected: number, shownPercent: number, timer: number | null, finalText: string | null } | null} */
 let activeProgress = null;
 
 /** ข้อความแทน "กำลังบันทึก" ระหว่างงานใหญ่ของหน้า เช่น "กำลังนำเข้าข้อมูล" (null = ใช้ข้อความปกติ) */
@@ -229,32 +230,65 @@ export function setActivityLabel(label) {
 /**
  * เริ่มนับความคืบหน้า
  * @param {string} label ข้อความหน้าตัวเลข % เช่น "กำลังบันทึก"
- * @param {number} expected จำนวนคำขอที่คาดว่าจะส่งทั้งหมด (ประมาณการ เพื่อให้ % ขยับสม่ำเสมอ)
+ * @param {number} expected จำนวนคำขอที่ทราบว่าจะเกิดขึ้น
  */
 function startProgress(label, expected) {
-  activeProgress = { label, total: 0, done: 0, expected, shownPercent: 0 };
+  if (activeProgress && activeProgress.timer !== null) window.clearTimeout(activeProgress.timer);
+  activeProgress = { label, total: 0, done: 0, expected, shownPercent: 0, timer: null, finalText: null };
   renderProgress();
 }
 
-/** ปรับประมาณการ: จะมีคำขอเพิ่มอีก count รายการนับจากตอนนี้ */
+/** เพิ่มจำนวนคำขอที่ทราบว่าจะเกิดขึ้นภายหลัง */
 function expectMoreRequests(count) {
   if (!activeProgress) return;
-  activeProgress.expected = activeProgress.total + count;
+  activeProgress.expected += count;
+  renderProgress();
+}
+
+/** กำหนดจำนวนคำขอทั้งหมดที่ทราบแน่ชัด */
+function setExpectedRequests(total) {
+  if (!activeProgress) return;
+  activeProgress.expected = Math.max(activeProgress.total, total);
   renderProgress();
 }
 
 function renderProgress() {
-  if (!activeProgress) return;
-  const { label, total, done, expected } = activeProgress;
-  // จำนวนคำขอเพิ่มขึ้นระหว่างทาง (เช่น เพิ่งรู้จำนวน chunk) จึงไม่ให้ตัวเลขถอยหลัง และค้างที่ 99% จนเสร็จจริง
+  const progress = activeProgress;
+  if (!progress) return;
+  const { label, total, done, expected } = progress;
+  // จำนวนคำขอเพิ่มขึ้นระหว่างทางได้ จึงคำนวณจากงานที่เสร็จจริงและยอมให้เปอร์เซ็นต์ปรับตามจำนวนงาน
   const denominator = Math.max(total, expected);
-  const percent = denominator ? Math.min(99, Math.round((done / denominator) * 100)) : 0;
-  activeProgress.shownPercent = Math.max(activeProgress.shownPercent, percent);
-  setSyncStatus(`${label} ${activeProgress.shownPercent}%`, false, activeProgress.shownPercent);
+  const targetPercent = denominator ? Math.min(99, Math.round((done / denominator) * 100)) : 0;
+  if (progress.shownPercent === targetPercent) {
+    if (progress.finalText) {
+      activeProgress = null;
+      setSyncStatus(progress.finalText);
+    } else {
+      setSyncStatus(`${label} ${progress.shownPercent}%`, false, progress.shownPercent);
+    }
+    return;
+  }
+  if (progress.timer !== null) return;
+  progress.timer = window.setTimeout(() => {
+    progress.timer = null;
+    if (activeProgress !== progress) return;
+    const currentDenominator = Math.max(progress.total, progress.expected);
+    const currentTarget = currentDenominator ? Math.min(99, Math.round((progress.done / currentDenominator) * 100)) : 0;
+    progress.shownPercent += Math.sign(currentTarget - progress.shownPercent);
+    setSyncStatus(`${label} ${progress.shownPercent}%`, false, progress.shownPercent);
+    renderProgress();
+  }, 20);
 }
 
-/** จบงาน: ล้างตัวนับ (ข้อความสถานะถัดไปจะแทนที่ % เอง) */
-function finishProgress() {
+/** จบงานและแสดงสถานะสุดท้ายหลังไล่เปอร์เซ็นต์ที่เหลือทีละ 1 */
+function finishProgress(finalText = null) {
+  if (!activeProgress) return;
+  if (finalText) {
+    activeProgress.finalText = finalText;
+    renderProgress();
+    return;
+  }
+  if (activeProgress.timer !== null) window.clearTimeout(activeProgress.timer);
   activeProgress = null;
 }
 
@@ -327,7 +361,8 @@ async function downloadCollection(collection) {
   const data = snapshot.data() || {};
   if (Array.isArray(data.items)) return { items: data.items, chunks: 0, existed: true, chunkItems: [data.items] };
 
-  const chunkCount = Number(data.chunks) || 0;
+  const chunkCount = Math.max(0, Number(data.chunks) || 0);
+  expectMoreRequests(chunkCount);
   const chunkSnapshots = await Promise.all(
     Array.from({ length: chunkCount }, (_, chunkIndex) => getDoc(accountingDocument(`${collection}_${chunkIndex}`))),
   );
@@ -438,6 +473,7 @@ function planCollectionWrites(collection, records) {
  */
 async function uploadCollection(collection, records) {
   const plan = planCollectionWrites(collection, records);
+  expectMoreRequests(plan.writes.length);
   try {
     await Promise.all(plan.writes.map((write) => (write.remove ? deleteDoc(write.ref) : setDoc(write.ref, write.data))));
   } catch (error) {
@@ -456,7 +492,11 @@ async function uploadCollection(collection, records) {
  */
 async function commitWrites(writes, revisionWrite) {
   const totalBytes = writes.reduce((total, write) => total + write.size, 0);
-  if (totalBytes <= MAX_BATCH_BYTES && writes.length + 1 <= MAX_BATCH_OPERATIONS) {
+  const useBatch = totalBytes <= MAX_BATCH_BYTES && writes.length + 1 <= MAX_BATCH_OPERATIONS;
+  const requestCount = useBatch ? 1 : writes.length + 1;
+  const requestsStarted = activeProgress ? activeProgress.total : 0;
+  setExpectedRequests(requestsStarted + requestCount);
+  if (useBatch) {
     const batch = createWriteBatch();
     writes.forEach((write) => {
       if (write.remove) batch.delete(write.ref);
@@ -591,9 +631,11 @@ async function readRemoteRevisions() {
  * ย้ายข้อมูลจากโครงสร้างเก่า (เอกสาร "main" เอกสารเดียว) ไปเป็นแบบแยกชุด ทำครั้งเดียว
  */
 async function migrateLegacyMainDocument() {
+  expectMoreRequests(1);
   const mainSnapshot = await getDoc(LEGACY_MAIN_DOCUMENT);
   if (!mainSnapshot.exists()) return;
   state = normalizeState(mainSnapshot.data() || {});
+  expectMoreRequests(1);
   try {
     await Promise.all([
       ...DATA_COLLECTIONS.map((collection) => uploadCollection(collection, state[collection])),
@@ -616,6 +658,7 @@ async function stampMissingRevisions(keys, remoteRevisions) {
     if (!remoteRevisions[key]) missing[key] = createRevision();
   });
   if (!Object.keys(missing).length) return;
+  expectMoreRequests(1);
   try {
     await setDoc(REVISIONS_DOCUMENT, missing, { merge: true });
     Object.assign(remoteRevisions, missing);
@@ -681,16 +724,13 @@ async function syncWithServer(collections, cacheEntries, isBackground) {
       return false;
     }
 
-    const estimateDownload = (collection) => 1 + ((cacheEntries[collection] && cacheEntries[collection].chunks) || chunkCounts[collection] || 0);
-    const sum = (numbers) => numbers.reduce((total, number) => total + number, 0);
-    startProgress(isBackground ? "กำลังซิงก์ข้อมูล" : "กำลังโหลดข้อมูล", 2 + sum(collections.map(estimateDownload)));
+    startProgress(isBackground ? "กำลังซิงก์ข้อมูล" : "กำลังโหลดข้อมูล", 1);
     const remote = await readRemoteRevisions();
     const isStale = (key) => !cacheEntries[key] || !remote.revisions[key] || remote.revisions[key] !== cacheEntries[key].revision;
     const staleCollections = collections.filter(isStale);
     const isMetaStale = isStale(META_KEY);
-    // รู้แล้วว่าต้องดาวน์โหลดชุดไหนบ้าง จึงปรับประมาณการให้ตรงขึ้น
-    expectMoreRequests(sum(staleCollections.map(estimateDownload)) + (isMetaStale ? 1 : 0));
-
+    // รู้จำนวนเอกสารหลักที่ต้องอ่านแล้ว; จำนวน chunk จะเพิ่มเมื่ออ่าน metadata ของแต่ละชุด
+    setExpectedRequests(activeProgress.total + staleCollections.length + (isMetaStale ? 1 : 0));
     const [downloads, metaSnapshot] = await Promise.all([
       Promise.all(staleCollections.map(downloadCollection)),
       isMetaStale ? getDoc(META_DOCUMENT) : Promise.resolve(null),
@@ -741,9 +781,8 @@ async function syncWithServer(collections, cacheEntries, isBackground) {
 
     collections.forEach((collection) => loadedCollections.add(collection));
     isSynced = true;
-    finishProgress();
+    finishProgress("ซิงก์ข้อมูลแล้ว");
     showCompanyName();
-    setSyncStatus("ซิงก์ข้อมูลแล้ว");
     prefetchOtherCollections(collections, remote.revisions);
 
     // แจ้งหน้าเว็บให้วาดใหม่ เฉพาะกรณีที่หน้าแสดงข้อมูลจากแคชไปแล้วและข้อมูลเปลี่ยนจริง
@@ -919,8 +958,6 @@ async function performSave(keys) {
       const metaData = { importFiles: savedSnapshot.importFiles, settings: savedSnapshot.settings };
       writes.push({ ref: META_DOCUMENT, data: metaData, size: JSON.stringify(metaData).length });
     }
-    // ตอนนี้รู้จำนวนคำขอจริงแล้ว: batch = 1 คำขอ
-    expectMoreRequests(1);
     const newRevisions = Object.fromEntries(targets.map((key) => [key, createRevision()]));
     try {
       await commitWrites(writes, { ref: REVISIONS_DOCUMENT, data: newRevisions });
@@ -936,9 +973,8 @@ async function performSave(keys) {
     // เขียนแคชในเครื่องเบื้องหลัง ไม่ต้องรอ (ข้อมูลบนเซิร์ฟเวอร์บันทึกเสร็จแล้ว)
     targets.forEach((key) => (key === META_KEY ? cacheMeta() : cacheCollection(key)));
 
-    finishProgress();
+    finishProgress("บันทึกแล้ว");
     showCompanyName();
-    setSyncStatus("บันทึกแล้ว");
     return true;
   } catch (error) {
     console.error(error);

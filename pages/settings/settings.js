@@ -19,7 +19,12 @@ import { authReady } from "../../src/core/auth.js";
 import { ACCOUNT_ROLES } from "../../src/accounting/constants.js";
 import { findAccountForRole, formatAccountLabel, renderAccountOptions } from "../../src/accounting/accounts.js";
 import { buildClosingLines, calculateClosingBalances } from "../../src/accounting/closing.js";
-import { isDateLocked, planDocumentNumberRepair } from "../../src/accounting/journal.js";
+import {
+  JOURNAL_ISSUE_TYPES,
+  auditJournalEntries,
+  isDateLocked,
+  planDocumentNumberRepair,
+} from "../../src/accounting/journal.js";
 import { PAYMENT_METHODS, THAI_BANKS, getDefaultSupplierPayment } from "../../src/accounting/payment-methods.js";
 import { sortEntriesByDate, upsertJournalEntry } from "../../src/accounting/posting.js";
 import { DEFAULT_CREDIT_DAYS } from "../../src/accounting/subledger.js";
@@ -139,6 +144,7 @@ function renderSettingsPage() {
   byId("settings-credit-days").value = settings.creditDays ?? DEFAULT_CREDIT_DAYS;
   byId("settings-journal-account-search").checked = Boolean(settings.journalAccountSearch);
   byId("settings-journal-party-list-on-focus").checked = settings.journalPartyListOnFocus !== false;
+  byId("settings-journal-due-date-required").checked = settings.journalDueDateRequired !== false;
   if (!closingDateInput.value) closingDateInput.value = settings.periodEnd || "";
   renderAccountRoleFields();
   renderSupplierPaymentFields();
@@ -146,6 +152,9 @@ function renderSettingsPage() {
   renderClosingPreview();
   renderDataCounts();
   renderDocumentNumberRepair();
+  const hasRepairIssues = getDocumentNumberPlan().changedCount > 0;
+  if (journalAudit && (journalAudit.entries !== state.entries || journalAudit.accounts !== state.accounts)) runJournalAudit();
+  else if (!journalAudit && hasRepairIssues) runJournalAudit();
 }
 
 /**
@@ -364,14 +373,15 @@ async function repairDocumentNumbers() {
   const confirmed = await confirmDialog(message, { title: "ซ่อมแซมลำดับเลขที่เอกสาร", confirmText: "ซ่อมแซม", tone: "primary" });
   if (!confirmed) return;
 
-  // บันทึกไปพร้อมกับนับถอยหลังตัวเลขบนป้าย (รอให้ทั้งสองอย่างเสร็จ)
+  // บันทึกให้เสร็จก่อน แล้วจึงนับถอยหลังจำนวนที่ซ่อมสำเร็จ
   // งานซ่อมแซมล็อกการบันทึกทุกหน้าไว้ ถ้าผู้ใช้เปลี่ยนหน้ากลางคัน หน้าถัดไปจะทำต่อจนเสร็จ
   isRepairing = true;
   byId("doc-number-repair").disabled = true;
   byId("repair-detail").textContent = REPAIR_IN_PROGRESS_TEXT;
   let result = { isSaved: false, changedCount: 0 };
   try {
-    [result] = await Promise.all([runDocumentNumberRepair(), countDownRepairStatus(plan.changedCount)]);
+    result = await runDocumentNumberRepair();
+    if (result.isSaved && result.changedCount) await countDownRepairStatus(result.changedCount);
   } finally {
     isRepairing = false;
   }
@@ -379,6 +389,67 @@ async function repairDocumentNumbers() {
   if (result.isSaved) notifySuccess(`ซ่อมแซมเลขที่เอกสาร ${formatNumber(result.changedCount || plan.changedCount)} รายการเรียบร้อย`);
   else notifyError("ซ่อมแซมลำดับเลขที่เอกสารยังไม่สำเร็จ ระบบจะลองใหม่อัตโนมัติ (ระหว่างนี้ยังบันทึกไม่ได้)");
 }
+
+/* ------------------------------------------------------------------ */
+/* ตรวจสอบความผิดพลาด (เลขที่เอกสาร + ตัวรายการ) — อ่านอย่างเดียว           */
+/* ------------------------------------------------------------------ */
+
+/** แสดงในตารางไม่เกินเท่านี้ (รายการมีหลายหมื่น) — กรองตามประเภทเพื่อดูส่วนที่เหลือ */
+const AUDIT_ROW_LIMIT = 500;
+/** ผลตรวจล่าสุด (null = ยังไม่มีรายการต้องซ่อม) และประเภทที่กรองอยู่ ("" = ทั้งหมด) */
+let journalAudit = null;
+let journalAuditFilter = "";
+
+function runJournalAudit() {
+  journalAudit = { ...auditJournalEntries(state.entries, state.accounts), entries: state.entries, accounts: state.accounts };
+  if (journalAuditFilter && !journalAudit.counts[journalAuditFilter]) journalAuditFilter = "";
+  renderJournalAudit();
+}
+
+function renderJournalAudit() {
+  const card = byId("journal-audit-card");
+  card.hidden = !journalAudit;
+  if (!journalAudit) return;
+  const { issues, counts, checkedCount } = journalAudit;
+  const hasIssues = issues.length > 0;
+  byId("journal-audit-status").innerHTML = hasIssues
+    ? `<span class="badge danger dot">พบ ${formatNumber(issues.length)} จุด</span>`
+    : '<span class="badge success dot">ไม่พบความผิดพลาด</span>';
+  byId("journal-audit-table-wrap").hidden = !hasIssues;
+
+  const filterButton = (type, label, count, tone) => `<button type="button" class="badge ${tone} audit-filter" data-audit-type="${type}"
+    aria-pressed="${journalAuditFilter === type}">${escapeHtml(label)} ${formatNumber(count)}</button>`;
+  byId("journal-audit-summary").innerHTML = hasIssues
+    ? [filterButton("", "ทั้งหมด", issues.length, ""),
+      ...Object.entries(JOURNAL_ISSUE_TYPES)
+        .filter(([type]) => counts[type])
+        .map(([type, { label, tone }]) => filterButton(type, label, counts[type], tone))].join("")
+    : "";
+
+  const visibleIssues = journalAuditFilter ? issues.filter((issue) => issue.type === journalAuditFilter) : issues;
+  byId("journal-audit-rows").innerHTML = visibleIssues.slice(0, AUDIT_ROW_LIMIT).map((issue) => {
+    const { label, tone } = JOURNAL_ISSUE_TYPES[issue.type];
+    const docCell = issue.docNo
+      ? `<a href="../journal/journal.html?q=${encodeURIComponent(issue.docNo)}">${escapeHtml(issue.docNo)}</a>`
+      : '<span class="muted">—</span>';
+    const lockedTag = issue.isLocked ? ' <span class="badge">ปิดงวดแล้ว</span>' : "";
+    return `<tr><td><span class="badge ${tone}">${escapeHtml(label)}</span></td><td>${docCell}</td>
+      <td>${issue.type === "skipped" ? "" : escapeHtml(issue.date ? formatDate(issue.date) : "")}</td>
+      <td>${escapeHtml(issue.detail)}${lockedTag}</td></tr>`;
+  }).join("");
+
+  byId("journal-audit-meta").textContent = [
+    `ตรวจ ${formatNumber(checkedCount)} รายการ`,
+    visibleIssues.length > AUDIT_ROW_LIMIT ? `แสดง ${formatNumber(AUDIT_ROW_LIMIT)} จาก ${formatNumber(visibleIssues.length)} จุด (กดประเภทด้านบนเพื่อกรอง)` : "",
+  ].filter(Boolean).join(" · ");
+}
+
+byId("journal-audit-summary").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-audit-type]");
+  if (!button) return;
+  journalAuditFilter = button.dataset.auditType;
+  renderJournalAudit();
+});
 
 /* ------------------------------------------------------------------ */
 /* แท็บ: ทั่วไป / ฟีเจอร์ / การปรับปรุง                                     */
@@ -477,6 +548,12 @@ byId("settings-journal-party-list-on-focus").addEventListener("change", (event) 
   saveSettings({ journalPartyListOnFocus: isEnabled }, isEnabled
     ? "เปิดแล้ว: คลิกช่องชื่อลูกค้าแล้วรายการขึ้นทันที"
     : "ปิดแล้ว: รายการชื่อลูกค้าขึ้นเมื่อเริ่มพิมพ์");
+});
+byId("settings-journal-due-date-required").addEventListener("change", (event) => {
+  const isRequired = event.target.checked;
+  saveSettings({ journalDueDateRequired: isRequired }, isRequired
+    ? "บังคับกรอกวันครบกำหนดแล้ว"
+    : "ไม่บังคับกรอกวันครบกำหนดแล้ว");
 });
 closingDateInput.addEventListener("change", renderClosingPreview);
 byId("close-run").addEventListener("click", createClosingEntry);

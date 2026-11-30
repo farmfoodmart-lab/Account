@@ -45,7 +45,7 @@ import { createMonthFilter, getInitialMonthRange } from "../../src/components/mo
 import { confirmDialog } from "../../src/components/dialogs.js";
 import { createCombobox } from "../../src/components/combobox.js";
 import { buildCsv } from "../../src/utils/csv.js";
-import { formatIsoDate, getFileDateStamp, getTodayIso, toIsoDate } from "../../src/utils/date.js";
+import { formatIsoDate, formatLocalTime, formatTime, getFileDateStamp, getTodayIso, toIsoDate } from "../../src/utils/date.js";
 import { byId } from "../../src/utils/dom.js";
 import { downloadCsv } from "../../src/utils/download.js";
 import { escapeHtml, formatDate, formatMoney, formatNumber } from "../../src/utils/format.js";
@@ -61,6 +61,7 @@ const linesContainer = byId("journal-entry-lines");
 const submitButton = byId("journal-entry-submit");
 const cancelEditButton = byId("journal-entry-cancel");
 const dateInput = byId("journal-entry-date");
+const timeInput = byId("journal-entry-time");
 const documentNumberInput = byId("journal-entry-doc-number");
 const kindSelect = byId("journal-entry-kind");
 const partyInput = byId("journal-entry-customer");
@@ -70,9 +71,25 @@ const dueDateInput = byId("journal-entry-due");
 const autoMirrorSwitch = byId("journal-auto-mirror");
 const descriptionInput = byId("journal-entry-description");
 const balanceStatusBar = byId("journal-balance");
+const saveImmediatelyControl = byId("journal-save-immediately-control");
+const saveImmediatelySwitch = byId("journal-save-immediately");
 
 /** ตัวกรองรายการที่บันทึกแล้ว */
 const listFilters = { from: "", to: "", searchText: "", kind: "" };
+
+function isDueDateRequired() {
+  return state.settings.journalDueDateRequired !== false;
+}
+
+function updateDueDateRequirement() {
+  const required = isDueDateRequired();
+  dueDateInput.required = required;
+  byId("journal-entry-due-label").classList.toggle("req", required);
+}
+
+function shouldSubmitOnEnter() {
+  return !editingEntryId || saveImmediatelySwitch.checked;
+}
 
 /** id ของรายการที่กำลังแก้ไข (null = บันทึกรายการใหม่) */
 let editingEntryId = null;
@@ -92,8 +109,65 @@ let accountOptionsHtml = "";
 
 /** อ่านจำนวนเงินจากช่องกรอก (ปัดเป็นสตางค์) */
 function readAmount(input) {
-  const value = parseFloat(input.value);
+  const value = Number(input.value.replace(/,/g, "").trim());
   return Number.isFinite(value) ? roundMoney(value) : 0;
+}
+
+function formatAmountText(value) {
+  const text = String(value ?? "").replace(/,/g, "");
+  if (!text) return "";
+  const negative = text.startsWith("-");
+  const unsigned = text.replace(/-/g, "");
+  const decimalIndex = unsigned.indexOf(".");
+  const integer = decimalIndex < 0 ? unsigned : unsigned.slice(0, decimalIndex);
+  const fraction = decimalIndex < 0 ? "" : unsigned.slice(decimalIndex + 1).replace(/\./g, "");
+  const groupedInteger = integer.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${negative ? "-" : ""}${groupedInteger}${decimalIndex < 0 ? "" : `.${fraction}`}`;
+}
+
+function formatAmountInput(input) {
+  const original = input.value;
+  const cursor = input.selectionStart ?? original.length;
+  const charactersBeforeCursor = original.slice(0, cursor).replace(/,/g, "").length;
+  let normalized = original.replace(/,/g, "").replace(/[^\d.-]/g, "");
+  const isNegative = normalized.startsWith("-");
+  normalized = normalized.replace(/-/g, "");
+  const decimalIndex = normalized.indexOf(".");
+  if (decimalIndex >= 0) normalized = `${normalized.slice(0, decimalIndex + 1)}${normalized.slice(decimalIndex + 1).replace(/\./g, "")}`;
+  input.value = formatAmountText(`${isNegative ? "-" : ""}${normalized}`);
+
+  if (document.activeElement === input && input.setSelectionRange) {
+    let position = 0;
+    let matchedCharacters = 0;
+    while (position < input.value.length && matchedCharacters < charactersBeforeCursor) {
+      if (input.value[position] !== ",") matchedCharacters += 1;
+      position += 1;
+    }
+    input.setSelectionRange(position, position);
+  }
+}
+
+function formatTimeInput(input) {
+  const original = input.value;
+  const cursor = input.selectionStart ?? original.length;
+  const digitsBeforeCursor = original.slice(0, cursor).replace(/\D/g, "").length;
+  const digits = original.replace(/\D/g, "").slice(0, 6);
+  const formatted = digits.length <= 2
+    ? digits
+    : digits.length <= 4
+      ? `${digits.slice(0, 2)}:${digits.slice(2)}`
+      : `${digits.slice(0, 2)}:${digits.slice(2, 4)}:${digits.slice(4)}`;
+  input.value = formatted;
+
+  if (document.activeElement === input && input.setSelectionRange) {
+    let position = 0;
+    let matchedDigits = 0;
+    while (position < formatted.length && matchedDigits < digitsBeforeCursor) {
+      if (/\d/.test(formatted[position])) matchedDigits += 1;
+      position += 1;
+    }
+    input.setSelectionRange(position, position);
+  }
 }
 
 const getLineRows = () => [...linesContainer.querySelectorAll(".journal-line")];
@@ -258,8 +332,8 @@ function resolveTypedAccount(row) {
 /**
  * กด Enter ในช่องจำนวนเงิน: ไปคู่บรรทัดถัดไป หรือบันทึกถ้าเป็นคู่สุดท้าย
  * บรรทัดจับคู่กันเป็น (1,2), (3,4), ... ตามสวิตช์ "เติมยอดแถวคู่อัตโนมัติ"
- * - มี 2 บรรทัด → Enter = บันทึกรายการ
- * - มี 4 บรรทัด → Enter ที่คู่แรก = ไปช่องจำนวนเงินบรรทัดที่ 3, Enter ที่คู่สุดท้าย = บันทึก
+ * - มี 2 บรรทัด → Enter บันทึกเมื่อเปิด "บันทึกทันที" หรือโฟกัสปุ่มบันทึกเมื่อปิด
+ * - มี 4 บรรทัด → Enter ที่คู่แรกไปบรรทัดที่ 3; คู่สุดท้ายทำตามสวิตช์เดียวกัน
  * @param {KeyboardEvent} event
  * @param {HTMLElement} row
  */
@@ -268,7 +342,8 @@ function handleAmountEnter(event, row) {
   event.preventDefault();
   // ข้อมูลครบทั้งฟอร์มแล้ว → บันทึกเลย (ไม่ว่าจะกด Enter ที่บรรทัดไหน)
   if (!findNextRequiredField()) {
-    entryForm.requestSubmit();
+    if (shouldSubmitOnEnter()) entryForm.requestSubmit();
+    else submitButton.focus();
     return;
   }
   const rows = getLineRows();
@@ -287,7 +362,8 @@ function handleAmountEnter(event, row) {
     (nextDebit.disabled ? nextCredit : nextDebit).focus();
     return;
   }
-  entryForm.requestSubmit();
+  if (shouldSubmitOnEnter()) entryForm.requestSubmit();
+  else submitButton.focus();
 }
 
 /**
@@ -303,8 +379,8 @@ function addLine(lineData = {}, { focus = false } = {}) {
   row.innerHTML = `<span class="journal-line-number"></span>
     ${isSearchable ? '<input type="text" class="journal-line-account-input" placeholder="-- เลือกหรือพิมพ์บัญชี --" aria-label="บัญชี">' : ""}
     <select class="journal-line-account" ${isSearchable ? 'hidden tabindex="-1" aria-hidden="true"' : 'aria-label="บัญชี"'}>${accountOptionsHtml}</select>
-    <input type="number" class="journal-line-debit" placeholder="0.00" min="0" step="0.01" inputmode="decimal" aria-label="เดบิต" value="${lineData.debit || ""}">
-    <input type="number" class="journal-line-credit" placeholder="0.00" min="0" step="0.01" inputmode="decimal" aria-label="เครดิต" value="${lineData.credit || ""}">
+    <input type="text" class="journal-line-debit" placeholder="0.00" inputmode="decimal" autocomplete="off" aria-label="เดบิต" value="${escapeHtml(formatAmountText(lineData.debit || ""))}">
+    <input type="text" class="journal-line-credit" placeholder="0.00" inputmode="decimal" autocomplete="off" aria-label="เครดิต" value="${escapeHtml(formatAmountText(lineData.credit || ""))}">
     <button type="button" class="journal-line-remove" title="ลบบรรทัด" aria-label="ลบบรรทัด">&times;</button>`;
 
   // หนึ่งบรรทัดมีได้ด้านเดียว: กรอกช่องหนึ่งแล้วปิดใช้งานอีกช่องทันที
@@ -352,6 +428,8 @@ function addLine(lineData = {}, { focus = false } = {}) {
     mirrorToPairedLine(row);
     updateBalanceStatus();
   };
+  debitInput.addEventListener("input", () => formatAmountInput(debitInput));
+  creditInput.addEventListener("input", () => formatAmountInput(creditInput));
   debitInput.addEventListener("input", handleAmountInput);
   creditInput.addEventListener("input", handleAmountInput);
   debitInput.addEventListener("keydown", (event) => handleAmountEnter(event, row));
@@ -391,7 +469,7 @@ function fillBalancingAmount() {
   const targetRow = getLineRows().find(isEmptyLine) || addLine();
   // เดบิตเกิน → เติมฝั่งเครดิต, เครดิตเกิน → เติมฝั่งเดบิต
   const targetField = difference > 0 ? ".journal-line-credit" : ".journal-line-debit";
-  targetRow.querySelector(targetField).value = Math.abs(difference).toFixed(2);
+  targetRow.querySelector(targetField).value = formatAmountText(Math.abs(difference).toFixed(2));
   syncLineInputs(targetRow);
   updateBalanceStatus();
   hasUnsavedChanges = true;
@@ -462,19 +540,17 @@ function syncPartyTypeTexts() {
 /** ประเภทในช่อง "ประเภท" ถูกเลือกให้อัตโนมัติจากชื่อ (true) หรือผู้ใช้เลือกเอง (false) */
 let isPartyTypeAuto = false;
 
-/** ชื่อใหม่ที่ยังไม่ได้เลือกประเภท → ไฮไลต์ช่องประเภทให้ผู้ใช้เลือก */
-function updatePartyTypeWarning() {
-  const needsChoice = Boolean(partyInput.value.trim()) && !partyTypeSelect.value;
-  partyTypeSelect.classList.toggle("needs-choice", needsChoice);
-  partyTypeSelect.setAttribute("aria-invalid", String(needsChoice));
-  partyTypeSelect.title = needsChoice ? "ชื่อนี้ยังไม่มีในรายการ — กรุณาเลือกประเภท" : "";
+function clearPartyTypeWarning() {
+  partyTypeSelect.classList.remove("needs-choice");
+  partyTypeSelect.setAttribute("aria-invalid", "false");
+  partyTypeSelect.title = "";
 }
 
 function setPartyType(type, isAuto) {
   partyTypeSelect.value = type;
   isPartyTypeAuto = isAuto;
   syncPartyTypeTexts();
-  updatePartyTypeWarning();
+  clearPartyTypeWarning();
 }
 
 /**
@@ -489,12 +565,12 @@ function autoDetectPartyType(isFinal) {
   const detectedType = text ? detectPartyType(text) : "";
   if (detectedType) {
     if (canOverride && detectedType !== partyTypeSelect.value) setPartyType(detectedType, true);
-    else updatePartyTypeWarning();
+    else clearPartyTypeWarning();
     return;
   }
   if (!isFinal) return;
   if (isPartyTypeAuto) setPartyType("", false);
-  else updatePartyTypeWarning();
+  else clearPartyTypeWarning();
 }
 
 /** ช่องคู่ค้า: พิมพ์ได้ + มีรายการให้เลือก 3 กลุ่ม (ชื่อลูกค้า / ชื่อซัพพลายเออร์ / ชื่อรายการ) กรองตามประเภทได้ */
@@ -507,20 +583,23 @@ const partyCombobox = createCombobox({
     // เลือกจากรายการ → รู้ประเภทจากกลุ่มของตัวเลือก
     const type = Object.keys(PARTY_GROUPS).find((key) => PARTY_GROUPS[key] === option.group) || "";
     if (type && type !== partyTypeSelect.value) setPartyType(type, true);
-    else updatePartyTypeWarning();
+    else clearPartyTypeWarning();
     applyAutoDescription(option.value);
     focusNextRequiredField({ submitIfComplete: viaKeyboard });
   },
 });
 
 /**
- * ช่องแรกที่ยังต้องกรอก: ประเภท (ชื่อใหม่ที่ยังไม่ได้เลือก) → คำอธิบาย → แต่ละบรรทัด: บัญชี → จำนวนเงิน
+ * ช่องแรกที่ยังต้องกรอก: วันที่ → เวลา → ชื่อคู่ค้า/รายการ → วันครบกำหนด (ถ้าบังคับ) → คำอธิบาย → บรรทัดบัญชี/จำนวนเงิน
  * @param {{ lastRowIndex?: number }} [options]
  *   lastRowIndex = ตรวจบรรทัดถึงลำดับนี้ (ไม่ระบุ = ทุกบรรทัด)
  * @returns {HTMLElement | null} null = กรอกครบแล้ว
  */
 function findNextRequiredField({ lastRowIndex = Infinity } = {}) {
-  if (partyTypeSelect.classList.contains("needs-choice")) return partyTypeSelect;
+  if (!dateInput.value) return dateInput;
+  if (!formatTime(timeInput.value, { includeSeconds: true })) return timeInput;
+  if (!partyInput.value.trim()) return partyInput;
+  if (isDueDateRequired() && !dueDateInput.value) return dueDateInput;
   if (!descriptionInput.value.trim()) return descriptionInput;
   for (const [index, row] of getLineRows().entries()) {
     if (index > lastRowIndex) break;
@@ -533,8 +612,7 @@ function findNextRequiredField({ lastRowIndex = Infinity } = {}) {
 }
 
 /**
- * ป้อนข้อมูลช่องหนึ่งเสร็จ → ไปช่องถัดไปที่ยังต้องกรอก ตามลำดับ:
- * ประเภท (ชื่อใหม่ที่ยังไม่ได้เลือกประเภท) → คำอธิบาย → แต่ละบรรทัด: บัญชี → จำนวนเงิน
+ * ป้อนข้อมูลช่องหนึ่งเสร็จ → ไปช่องถัดไปที่ยังต้องกรอกตามลำดับในฟอร์ม
  * (ถ้าคำอธิบายอัตโนมัติเติมคำอธิบายและบัญชีให้แล้ว จะไปช่องจำนวนเงินบรรทัดแรกทันที)
  * ข้อมูลครบแล้ว: กด Enter (submitIfComplete) → บันทึกเลย / เลือกด้วยเมาส์ → ไปที่ปุ่มบันทึก (ไม่บันทึกเอง)
  * @param {{ submitIfComplete?: boolean }} [options]
@@ -545,14 +623,14 @@ function focusNextRequiredField({ submitIfComplete = false } = {}) {
     nextField.focus();
     return;
   }
-  if (submitIfComplete) entryForm.requestSubmit();
+  if (submitIfComplete && shouldSubmitOnEnter()) entryForm.requestSubmit();
   else submitButton.focus();
 }
 
 partyTypeSelect.addEventListener("change", () => {
   isPartyTypeAuto = false; // ผู้ใช้เลือกเอง
   syncPartyTypeTexts();
-  updatePartyTypeWarning();
+  clearPartyTypeWarning();
   // ชื่อเดิมไม่ใช่ประเภทที่เลือกแล้ว → ล้างออก ให้เลือกใหม่
   const currentType = detectPartyType(partyInput.value);
   if (partyTypeSelect.value && currentType && currentType !== partyTypeSelect.value) partyInput.value = "";
@@ -572,6 +650,8 @@ function setEditingMode(isEditing, entryLabel = "") {
   byId("journal-form-title").textContent = isEditing ? `แก้ไขรายการ ${entryLabel}`.trim() : "บันทึกรายการใหม่";
   submitButton.textContent = isEditing ? "บันทึกการแก้ไข" : "บันทึกรายการ";
   cancelEditButton.hidden = !isEditing;
+  saveImmediatelyControl.hidden = !isEditing;
+  saveImmediatelySwitch.checked = true;
 }
 
 /** บรรทัดที่ 1 ของฟอร์ม (ใช้หารหัสเอกสารจากผังบัญชี) */
@@ -644,6 +724,7 @@ function resetForm({ keepDate = false } = {}) {
   isDocumentNumberManual = false;
   hasUnsavedChanges = false;
   if (!keepDate || !dateInput.value) dateInput.value = getTodayIso();
+  timeInput.value = formatLocalTime();
   descriptionInput.value = "";
   partyInput.value = "";
   // ประเภทกลับเป็น "ทั้งหมด" ทุกครั้ง (รวมถึงหลังกดบันทึก) — ช่องคู่ค้าแสดงตัวเลือกครบทุกกลุ่ม
@@ -668,6 +749,9 @@ function fillFormFromEntry(entry, mode) {
   const isEditMode = mode === "edit";
   editingEntryId = isEditMode ? entry.id : null;
   dateInput.value = isEditMode ? toIsoDate(entry.date) || entry.date || "" : getTodayIso();
+  timeInput.value = isEditMode
+    ? formatTime(entry.time, { includeSeconds: true }) || formatLocalTime()
+    : formatLocalTime();
   isDocumentNumberManual = isEditMode && Boolean(entry.docNo);
   documentNumberInput.value = isEditMode ? entry.docNo || "" : "";
   kindSelect.value = isEditMode ? getEntryKind(entry) : "general";
@@ -742,6 +826,13 @@ function readEntryForm() {
   if (isDateLocked(dateInput.value) || (originalEntry && isDateLocked(originalEntry.date))) {
     return { error: getLockedPeriodMessage(), focusElement: dateInput };
   }
+  const time = formatTime(timeInput.value, { includeSeconds: true });
+  if (!time) return { error: "กรุณาระบุเวลาในรูปแบบ HH:MM:SS", focusElement: timeInput };
+  timeInput.value = time;
+  if (!partyInput.value.trim()) return { error: "กรุณาระบุลูกค้า / ซัพพลายเออร์ / ชื่อรายการ", focusElement: partyInput };
+  if (isDueDateRequired() && !dueDateInput.value) {
+    return { error: "กรุณาระบุวันครบกำหนด", focusElement: dueDateInput };
+  }
   if (!descriptionInput.value.trim()) return { error: "กรุณาระบุคำอธิบายรายการ", focusElement: descriptionInput };
 
   const lines = [];
@@ -780,15 +871,8 @@ function readEntryForm() {
   const itemName = parseItemOptionValue(partyValue);
   const party = itemName ? { customerId: "", customerName: "" } : parseCustomerOptionValue(partyValue);
 
-  // ชื่อใหม่ที่ยังไม่มีในรายการ → ต้องเลือกประเภท เพื่อจัดกลุ่มและสร้างแม่แบบคำอธิบายอัตโนมัติให้ถูกประเภท
   const partyType = partyTypeSelect.value;
   const isNewParty = Boolean(partyValue) && !getPartyOptions().some((option) => option.value === partyValue);
-  if (isNewParty && !partyType) {
-    return {
-      error: `“${partyInput.value.trim()}” ยังไม่มีในรายการ — กรุณาเลือกประเภท (ลูกค้า / ซัพพลายเออร์ / ชื่อรายการ)`,
-      focusElement: partyTypeSelect,
-    };
-  }
   const controlType = lines.map((line) => getControlAccountType(line.accountId)).find(Boolean);
   if (controlType && !party.customerName) {
     const isReceivable = controlType === "receivable";
@@ -806,6 +890,7 @@ function readEntryForm() {
   return {
     entryData: {
       date: dateInput.value,
+      time,
       due: dueDateInput.value,
       docNo: documentNumber,
       kind: kindSelect.value || "general",
@@ -986,6 +1071,7 @@ function restoreFailedEntry(failedEntry, editedEntryId) {
   if (!isEditing) {
     // fillFormFromEntry แบบคัดลอกใช้วันที่วันนี้ → ใส่ค่าที่ผู้ใช้กรอกไว้กลับคืน
     dateInput.value = toIsoDate(failedEntry.date) || dateInput.value;
+    timeInput.value = formatTime(failedEntry.time, { includeSeconds: true }) || formatLocalTime();
     documentNumberInput.value = failedEntry.docNo || "";
     isDocumentNumberManual = Boolean(failedEntry.docNo);
     kindSelect.value = getEntryKind(failedEntry);
@@ -1005,7 +1091,7 @@ function buildSearchText(entry) {
     const account = findAccountById(line.accountId);
     return account ? `${account.code} ${account.name}` : "";
   });
-  return [entry.docNo, entry.desc, entry.customerName, entry.itemName, formatDate(entry.date), String(calculateEntryTotal(entry)), ...accountTexts]
+  return [entry.docNo, entry.desc, entry.customerName, entry.itemName, formatDate(entry.date), formatTime(entry.time), String(calculateEntryTotal(entry)), ...accountTexts]
     .join(" ")
     .toLowerCase();
 }
@@ -1090,13 +1176,14 @@ function renderEntryBadges(entry) {
  */
 function renderEntryRows(entry) {
   const isDebitLine = (line) => Number(line.debit) > 0;
+  const entryTime = formatTime(entry.time);
   const orderedLines = [...entry.lines.filter(isDebitLine), ...entry.lines.filter((line) => !isDebitLine(line))];
   const lineRows = orderedLines.map((line, lineIndex) => {
     const account = findAccountById(line.accountId);
     const isFirstLine = lineIndex === 0;
     const accountName = account ? escapeHtml(account.name) : '<span class="unbalanced">(บัญชีถูกลบ)</span>';
     return `<tr>
-      <td class="nowrap">${isFirstLine ? escapeHtml(formatDate(entry.date) || "ไม่ระบุวันที่") : ""}</td>
+      <td class="nowrap">${isFirstLine ? `${escapeHtml(formatDate(entry.date) || "ไม่ระบุวันที่")}${entryTime ? `<span class="cell-sub">${escapeHtml(entryTime)}</span>` : ""}` : ""}</td>
       <td>${isFirstLine ? `<span class="journal-doc-number">${escapeHtml(entry.docNo || "-")}</span>` : ""}</td>
       <td class="${isDebitLine(line) ? "" : "journal-credit-line"}">${accountName}</td>
       <td class="code center">${account ? escapeHtml(account.code) : ""}</td>
@@ -1238,11 +1325,11 @@ function exportCsv() {
     notifyError("ไม่มีรายการให้ส่งออก");
     return;
   }
-  const headers = ["วันที่", "เลขที่เอกสาร", "ประเภท", "คำอธิบาย", "ลูกค้า", "ชื่อรายการ", "รหัสบัญชี", "ชื่อบัญชี", "เดบิต", "เครดิต"];
+  const headers = ["วันที่", "เวลา", "เลขที่เอกสาร", "ประเภท", "คำอธิบาย", "ลูกค้า", "ชื่อรายการ", "รหัสบัญชี", "ชื่อบัญชี", "เดบิต", "เครดิต"];
   const rows = entries.flatMap((entry) => entry.lines.map((line) => {
     const account = findAccountById(line.accountId);
     return [
-      formatDate(entry.date), entry.docNo || "", ENTRY_KIND_LABELS[getEntryKind(entry)], entry.desc || "", entry.customerName || "", entry.itemName || "",
+      formatDate(entry.date), formatTime(entry.time), entry.docNo || "", ENTRY_KIND_LABELS[getEntryKind(entry)], entry.desc || "", entry.customerName || "", entry.itemName || "",
       account?.code || "", account?.name || "(บัญชีถูกลบ)", Number(line.debit) || 0, Number(line.credit) || 0,
     ];
   }));
@@ -1304,13 +1391,28 @@ descriptionInput.addEventListener("keydown", (event) => {
   if (!descriptionInput.value.trim()) return; // ช่องบังคับ ยังว่างอยู่ → อยู่ที่ช่องนี้
   focusNextRequiredField({ submitIfComplete: true });
 });
-// ป้อนวันที่แล้วกด Enter → ไปช่องชื่อลูกค้า / ซัพพลายเออร์ / ชื่อรายการ (แทนการบันทึกฟอร์ม)
+// ป้อนวันที่แล้วกด Enter → ไปช่องบังคับถัดไปตามลำดับ
 // ช่องที่ผู้ใช้พิมพ์คือช่องข้อความที่ date-input.js ซ้อนไว้ (ตรวจรูปแบบวันที่ก่อน — ผิดรูปแบบ = preventDefault แล้วอยู่ที่ช่องเดิม)
 (dateInput.closest(".date-field")?.querySelector(".date-field-text") || dateInput).addEventListener("keydown", (event) => {
   if (event.key !== "Enter" || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing) return;
   event.preventDefault();
   if (!dateInput.value) return; // ช่องบังคับ ยังว่างอยู่ → อยู่ที่ช่องนี้
-  partyInput.focus();
+  focusNextRequiredField({ submitIfComplete: true });
+});
+timeInput.addEventListener("input", () => formatTimeInput(timeInput));
+timeInput.addEventListener("blur", () => {
+  const formatted = formatTime(timeInput.value, { includeSeconds: true });
+  if (formatted) timeInput.value = formatted;
+});
+timeInput.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  focusNextRequiredField({ submitIfComplete: true });
+});
+dueDateInput.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  focusNextRequiredField({ submitIfComplete: true });
 });
 // พิมพ์ชื่อเองแล้วกด Enter (ไม่ได้เลือกจากรายการ) → ไปช่องที่ต้องกรอกต่อ แทนการบันทึกฟอร์ม
 // (เลือกจากรายการด้วย Enter → combobox จัดการแล้ว และ onSelect ย้ายโฟกัสให้)
@@ -1363,6 +1465,7 @@ window.addEventListener("beforeunload", (event) => {
 if (await loadData(["entries", "accounts", "customers", "suppliers", "customerNames", "autoDesc"])) {
   watchDocumentNumbers();
   accountOptionsHtml = renderAccountOptions();
+  updateDueDateRequirement();
   // "เติมยอดแถวคู่อัตโนมัติ" เปิดทุกครั้งที่เข้าหน้า (ปิดได้ชั่วคราวระหว่างใช้งาน แต่เข้าหน้าใหม่จะเปิดอีก)
   autoMirrorSwitch.checked = true;
   resetForm();
@@ -1391,6 +1494,7 @@ if (await loadData(["entries", "accounts", "customers", "suppliers", "customerNa
     entryForm.insertAdjacentHTML("afterbegin", '<div class="banner warn">ยังไม่มีผังบัญชี — <a href="../accounts/accounts.html">สร้างผังบัญชี</a> ก่อนบันทึกรายการ</div>');
   }
   onDataRefresh(() => {
+    updateDueDateRequirement();
     accountOptionsHtml = renderAccountOptions();
     // เปิด/ปิด "พิมพ์ค้นหาบัญชี" จากหน้าตั้งค่า → สร้างบรรทัดใหม่ตามแบบที่ตั้ง (คงข้อมูลที่กรอกไว้)
     const isSearchableNow = Boolean(getAccountSearchInput(getLineRows()[0] || document.createElement("div")));

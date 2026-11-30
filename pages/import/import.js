@@ -17,11 +17,11 @@ import {
   parseCustomerOptionValue,
   resolvePartyText,
 } from "../../src/accounting/customers.js";
-import { createDocumentNumber, getEntryDocumentPrefix, isDateLocked } from "../../src/accounting/journal.js";
+import { getEntryDocumentPrefix, isDateLocked } from "../../src/accounting/journal.js";
 import { buildCreditSaleWithCostLines } from "../../src/accounting/posting.js";
 import { notifyError, notifySuccess } from "../../src/components/notifications.js";
 import { renderImportedFileList } from "../../src/components/imported-file-list.js";
-import { toIsoDate } from "../../src/utils/date.js";
+import { formatTime, toIsoDate } from "../../src/utils/date.js";
 import { byId } from "../../src/utils/dom.js";
 import { escapeHtml, formatDate, formatNumber } from "../../src/utils/format.js";
 import { createId } from "../../src/utils/id.js";
@@ -63,6 +63,39 @@ const readText = (row, columnNames) => String(readCell(row, columnNames)).trim()
 function readNumber(row, columnNames) {
   const parsed = parseFloat(String(readCell(row, columnNames)).replace(/,/g, ""));
   return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function createImportDocumentNumberAllocator(records, reservedNumbers = new Set()) {
+  const highestSequences = new Map();
+  const observeDocumentNumber = (documentNumber) => {
+    const match = String(documentNumber || "").match(/^(.*-\d{6}-)(.+)$/);
+    if (!match) return;
+    const sequence = Number.parseInt(match[2], 10);
+    if (!Number.isFinite(sequence)) return;
+    if (sequence > (highestSequences.get(match[1]) || 0)) highestSequences.set(match[1], sequence);
+  };
+  records.forEach((record) => observeDocumentNumber(record.docNo));
+  reservedNumbers.forEach(observeDocumentNumber);
+
+  const getNumberPrefix = (prefix, date) => {
+    const isoDate = toIsoDate(date) || new Date().toISOString().slice(0, 10);
+    return `${prefix}-${isoDate.slice(0, 7).replace("-", "")}-`;
+  };
+
+  return {
+    next(prefix, date) {
+      const numberPrefix = getNumberPrefix(prefix, date);
+      const sequence = (highestSequences.get(numberPrefix) || 0) + 1;
+      const documentNumber = `${numberPrefix}${String(sequence).padStart(4, "0")}`;
+      highestSequences.set(numberPrefix, sequence);
+      reservedNumbers.add(documentNumber);
+      return documentNumber;
+    },
+    reserve(documentNumber) {
+      reservedNumbers.add(documentNumber);
+      observeDocumentNumber(documentNumber);
+    },
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -149,6 +182,7 @@ function parseCustomerCosts(rows, fileId) {
 
   const newEntries = [];
   const reservedNumbers = new Set();
+  const documentNumbers = createImportDocumentNumberAllocator(state.entries, reservedNumbers);
   let unpostedCount = 0;
   let skippedLockedCount = 0;
   newRecords.forEach((record) => {
@@ -170,7 +204,7 @@ function parseCustomerCosts(rows, fileId) {
     newEntries.push({
       id: entryId,
       date: isoDate,
-      docNo: createDocumentNumber(state.entries, getEntryDocumentPrefix(posting.lines), isoDate, "", reservedNumbers), // รหัสเอกสารตามบัญชีบรรทัดที่ 1
+      docNo: documentNumbers.next(getEntryDocumentPrefix(posting.lines), isoDate), // รหัสเอกสารตามบัญชีบรรทัดที่ 1
       kind: "general",
       desc: `ขายสินค้าเชื่อ ${record.name}`.trim(),
       lines: posting.lines,
@@ -251,17 +285,19 @@ function parseCustomers(rows) {
 /** ลูกหนี้: ต้องมีรหัสลูกค้าที่อยู่ในทะเบียน เอกสารที่ไม่มีเลขที่จะได้เลข INV-YYYYMM-#### */
 function parseReceivables(rows) {
   const reservedNumbers = new Set();
+  const documentNumbers = createImportDocumentNumberAllocator(state.receivables, reservedNumbers);
+  const customersByCode = new Map(state.customers.map((customer) => [customer.code, customer]));
   const newReceivables = [];
   rows.forEach((row) => {
     const customerCode = readText(row, ["รหัสลูกค้า", "customerCode"]);
-    const customer = state.customers.find((item) => item.code === customerCode);
+    const customer = customersByCode.get(customerCode);
     const amount = readNumber(row, ["จำนวนเงิน", "amount"]);
     if (!customer || amount <= 0) return;
 
     const date = toIsoDate(readCell(row, ["วันที่", "date"]));
     const documentNumber = readText(row, ["เลขที่เอกสาร", "docNo", "doc"])
-      || createDocumentNumber(state.receivables, "INV", date, "", reservedNumbers);
-    reservedNumbers.add(documentNumber);
+      || documentNumbers.next("INV", date);
+    documentNumbers.reserve(documentNumber);
     newReceivables.push({
       id: createId(),
       customerId: customer.id,
@@ -283,23 +319,26 @@ function parseReceivables(rows) {
  */
 function parseJournalEntries(rows) {
   const entryGroups = new Map();
+  const accountsByCode = new Map(state.accounts.map((account) => [account.code, account]));
   rows.forEach((row, rowIndex) => {
-    const account = state.accounts.find((item) => item.code === readText(row, ["รหัสบัญชี", "accountCode", "code"]));
+    const account = accountsByCode.get(readText(row, ["รหัสบัญชี", "accountCode", "code"]));
     const debit = readNumber(row, ["เดบิต", "debit"]);
     const credit = readNumber(row, ["เครดิต", "credit"]);
     if (!account || (!debit && !credit)) return;
 
     const date = toIsoDate(readCell(row, ["วันที่", "date"]));
-    const desc = readText(row, ["คำอธิบาย", "desc", "description"]);
+    const desc = readText(row, ["คำอธิบาย", "รายละเอียด", "คำอธิบายรายการ", "desc", "description"]);
+    const time = formatTime(readCell(row, ["เวลา", "time", "Time"]), { includeSeconds: true });
     const reference = readText(row, ["อ้างอิง", "ref", "group"]);
     const docNo = readText(row, ["เลขที่เอกสาร", "docNo"]);
     // ไม่มีทั้งอ้างอิงและเลขที่ → ถือเป็นรายการเดี่ยวต่อแถว (จะถูกข้ามเพราะมีบรรทัดเดียว)
     const groupKey = reference ? `ref:${reference}` : docNo ? `doc:${docNo}` : `row:${rowIndex}`;
-    if (!entryGroups.has(groupKey)) entryGroups.set(groupKey, { date, desc, docNo, lines: [] });
+    if (!entryGroups.has(groupKey)) entryGroups.set(groupKey, { date, time, desc, docNo, lines: [] });
     entryGroups.get(groupKey).lines.push({ accountId: account.id, debit, credit });
   });
 
   const usedNumbers = new Set(state.entries.map((entry) => entry.docNo).filter(Boolean));
+  const documentNumbers = createImportDocumentNumberAllocator(state.entries, usedNumbers);
   const newEntries = [];
   let skippedLockedCount = 0;
   entryGroups.forEach((group) => {
@@ -314,8 +353,8 @@ function parseJournalEntries(rows) {
 
     const documentNumber = group.docNo && !usedNumbers.has(group.docNo)
       ? group.docNo
-      : createDocumentNumber(state.entries, getEntryDocumentPrefix(group.lines), group.date, "", usedNumbers);
-    usedNumbers.add(documentNumber);
+      : documentNumbers.next(getEntryDocumentPrefix(group.lines), group.date);
+    documentNumbers.reserve(documentNumber);
     newEntries.push({ id: createId(), ...group, docNo: documentNumber, kind: "general", createdAt: new Date().toISOString() });
   });
 
@@ -393,15 +432,18 @@ async function loadSelectedFiles() {
     notifyError("เลือกไฟล์ก่อน");
     return null;
   }
-  const results = [];
-  for (const file of files) {
+  const results = await Promise.all(files.map(async (file) => {
     try {
-      results.push({ file, rows: await readSpreadsheet(file) });
+      return { file, rows: await readSpreadsheet(file) };
     } catch (error) {
-      console.error(error);
-      notifyError(`อ่านไฟล์ ${file.name} ไม่สำเร็จ: ${error.message || error}`);
-      return null;
+      return { file, error };
     }
+  }));
+  const failedFile = results.find((result) => result.error);
+  if (failedFile) {
+    console.error(failedFile.error);
+    notifyError(`อ่านไฟล์ ${failedFile.file.name} ไม่สำเร็จ: ${failedFile.error.message || failedFile.error}`);
+    return null;
   }
   loadedFiles = results;
   return results;

@@ -272,6 +272,8 @@ export function normalizeAllSupplierCodes() {
 
 /** คำนำหน้าค่าของตัวเลือก "ชื่อรายการ" */
 const ITEM_VALUE_PREFIX = "item:";
+let cachedPartyOptions = null;
+let cachedPartyOptionSources = null;
 
 /**
  * ชื่อรายการทั้งหมดจากแม่แบบคำอธิบายอัตโนมัติ (ไม่ซ้ำ เรียงตามตัวอักษร)
@@ -361,6 +363,19 @@ export function isNonPartyName(name) {
  * @returns {Array<{ value: string, label: string, group: string, keywords: string }>}
  */
 export function getPartyOptions() {
+  const sources = [
+    state.customers,
+    state.customerNames,
+    state.suppliers,
+    state.entries,
+    state.autoDesc,
+    state.accounts,
+    state.settings,
+  ];
+  if (cachedPartyOptions && cachedPartyOptionSources.every((source, index) => source === sources[index])) {
+    return cachedPartyOptions;
+  }
+
   const options = [];
   const usedValues = new Set();
   /**
@@ -408,6 +423,8 @@ export function getPartyOptions() {
 
   // 3. ชื่อรายการ: จากแม่แบบคำอธิบายอัตโนมัติตามชื่อรายการ
   getTemplateItemNames().forEach((name) => add(`${ITEM_VALUE_PREFIX}${name}`, name, PARTY_GROUPS.item));
+  cachedPartyOptions = options;
+  cachedPartyOptionSources = sources;
   return options;
 }
 

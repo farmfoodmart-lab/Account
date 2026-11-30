@@ -77,12 +77,13 @@
             <label class="field"><span>ช่องทางการชำระเงิน</span><select id="settings-supplier-payment-method"></select></label>
             <label class="field"><span>ธนาคาร</span><select id="settings-supplier-bank-name"></select><span class="hint-text">ใช้เมื่อช่องทางเป็น “โอนเข้าบัญชีธนาคาร”</span></label>
           </div>
-          <div class="card stack"><h3>สมุดรายวันทั่วไป</h3>
+          <div class="card stack settings-journal-card"><h3>สมุดรายวันทั่วไป</h3>
             <p class="muted">การป้อนรายการในหน้าสมุดรายวันทั่วไป (มีผลทันทีที่กดเปิด/ปิด ไม่ต้องกดบันทึกการตั้งค่า)</p>
             <label class="switch"><input type="checkbox" id="settings-journal-account-search"><span class="switch-track" aria-hidden="true"></span><span>พิมพ์ค้นหาบัญชีในสมุดรายวัน</span></label>
             <span class="hint-text">ปิด = ช่องบัญชีเลือกจากรายการอย่างเดียว · เปิด = พิมพ์รหัสหรือชื่อบัญชีเพื่อค้นหาได้</span>
             <label class="switch"><input type="checkbox" id="settings-journal-party-list-on-focus"><span class="switch-track" aria-hidden="true"></span><span>แสดงรายการชื่อลูกค้าทันทีเมื่อคลิกช่อง</span></label>
             <span class="hint-text">เปิด = คลิก/โฟกัสช่องชื่อลูกค้าแล้วรายการตัวเลือกขึ้นทันที · ปิด = รายการขึ้นเมื่อเริ่มพิมพ์ (หรือกดลูกศรลง / ปุ่ม ▾)</span>
+            <label class="switch"><input type="checkbox" id="settings-journal-due-date-required"><span class="switch-track" aria-hidden="true"></span><span>จำเป็นต้องกรอกวันครบกำหนด</span></label>
           </div>
         </div>
         <div class="card"><div class="card-head"><h3>บัญชีสำหรับลงบัญชีอัตโนมัติ</h3><span class="muted">ใช้กับลูกหนี้ เจ้าหนี้ ภาษี และการปิดบัญชี · เว้นว่างเพื่อให้ระบบเลือกจากรหัสมาตรฐาน</span></div>
@@ -97,7 +98,18 @@
         <div class="card-head"><h3>ซ่อมแซมลำดับเลขที่เอกสาร</h3><span id="repair-status"></span></div>
         <p class="muted">เรียงเลขที่เอกสาร รหัสเอกสาร-ปีเดือน-ลำดับ (เช่น JV / CUS / SUB) ใหม่ให้ตรงตามวันที่ เริ่ม 0001 ทุกเดือน ไม่ข้ามเลข รันแยกตามรหัสเอกสาร — แก้กรณีไม่มีเลขที่ ข้ามเลข ไม่เรียงตามวันที่ ปีเดือนในเลขไม่ตรงกับวันที่ หรือเลขซ้ำ (ไม่แตะเดือนที่ปิดงวดแล้ว และเลขที่ที่พิมพ์เองแบบอื่น)</p>
         <p id="repair-detail" class="muted"></p>
-        <div><button type="button" id="doc-number-repair">ซ่อมแซมลำดับเลขที่เอกสาร</button></div>
+        <div class="backup-actions"><button type="button" id="doc-number-repair">ซ่อมแซมลำดับเลขที่เอกสาร</button></div>
+      </div>
+
+      <div class="card stack" id="journal-audit-card" hidden>
+        <div class="card-head"><h3>ผลการตรวจสอบความผิดพลาด</h3><span id="journal-audit-status"></span></div>
+        <p class="muted">ตรวจเลขที่เอกสาร (ไม่มีเลขที่ เลขซ้ำ ข้ามเลข เรียงไม่ตรงวันที่ ปีเดือนไม่ตรงวันที่ รหัสเอกสารไม่ตรงบัญชี) และตัวรายการ (เดบิตไม่เท่าเครดิต บัญชีไม่มีในผังบัญชี วันที่ผิด บรรทัดติดลบ/มีทั้งเดบิตและเครดิต รายการไม่มียอดเงิน) — ตรวจอย่างเดียว ไม่แก้ข้อมูล · ปัญหาเลขที่เอกสารแก้ได้ด้วยปุ่มซ่อมแซมด้านบน ปัญหาตัวรายการให้กดเลขที่เพื่อไปแก้ในสมุดรายวัน</p>
+        <div id="journal-audit-summary" class="backup-actions"></div>
+        <div class="table-wrap tall" id="journal-audit-table-wrap"><table>
+          <thead><tr><th>ปัญหา</th><th>เลขที่</th><th>วันที่</th><th>รายละเอียด</th></tr></thead>
+          <tbody id="journal-audit-rows"></tbody>
+        </table></div>
+        <p id="journal-audit-meta" class="table-meta"></p>
       </div>
 
       <div class="card stack backup-card">

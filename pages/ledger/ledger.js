@@ -16,7 +16,7 @@ import { compareAccounts } from "../../src/accounting/accounts.js";
 import { notifyError, notifySuccess } from "../../src/components/notifications.js";
 import { createMonthFilter, getInitialMonthRange } from "../../src/components/month-filter.js";
 import { buildCsv } from "../../src/utils/csv.js";
-import { getFileDateStamp, toIsoDate } from "../../src/utils/date.js";
+import { formatTime, getFileDateStamp, toIsoDate } from "../../src/utils/date.js";
 import { byId } from "../../src/utils/dom.js";
 import { downloadCsv } from "../../src/utils/download.js";
 import { escapeHtml, formatDate, formatMoney, formatNumber } from "../../src/utils/format.js";
@@ -148,7 +148,7 @@ function renderAccountDetail(account) {
     ? `<tr class="opening"><td class="nowrap">${fromDateInput.value ? escapeHtml(formatDate(fromDateInput.value)) : ""}</td><td></td><td>ยอดยกมา</td><td></td><td></td><td class="right">${renderBalance(account, ledger.openingBalance)}</td></tr>`
     : "";
   const postingRows = ledger.rows.map((row) => `<tr>
-    <td class="nowrap">${escapeHtml(formatDate(row.entry.date))}</td>
+    <td class="nowrap">${escapeHtml(formatDate(row.entry.date))}${formatTime(row.entry.time) ? `<span class="cell-sub">${escapeHtml(formatTime(row.entry.time))}</span>` : ""}</td>
     <td class="code">${escapeHtml(row.entry.docNo || "")}</td>
     <td>${escapeHtml(row.entry.desc || "")}${row.entry.customerName ? `<span class="cell-sub">${escapeHtml(row.entry.customerName)}</span>` : ""}</td>
     <td class="right">${row.debit ? formatMoney(row.debit) : ""}</td>
@@ -258,10 +258,10 @@ function exportCsv() {
   getFilteredAccounts().sort(compareAccounts).forEach((account) => {
     const ledger = calculateAccountLedger(account);
     if (includeOpeningCheckbox.checked) {
-      rows.push([account.code, account.name, fromDateInput.value ? formatDate(fromDateInput.value) : "", "", "ยอดยกมา", "", "", ledger.openingBalance]);
+      rows.push([account.code, account.name, fromDateInput.value ? formatDate(fromDateInput.value) : "", "", "", "ยอดยกมา", "", "", ledger.openingBalance]);
     }
     ledger.rows.forEach((row) => rows.push([
-      account.code, account.name, formatDate(row.entry.date), row.entry.docNo || "", row.entry.desc || "",
+      account.code, account.name, formatDate(row.entry.date), formatTime(row.entry.time), row.entry.docNo || "", row.entry.desc || "",
       row.debit, row.credit, row.runningBalance,
     ]));
   });
@@ -269,7 +269,7 @@ function exportCsv() {
     notifyError("ไม่มีข้อมูลให้ส่งออก");
     return;
   }
-  const headers = ["รหัสบัญชี", "ชื่อบัญชี", "วันที่", "เลขที่เอกสาร", "รายละเอียด", "เดบิต", "เครดิต", "คงเหลือ (ด้านปกติ)"];
+  const headers = ["รหัสบัญชี", "ชื่อบัญชี", "วันที่", "เวลา", "เลขที่เอกสาร", "รายละเอียด", "เดบิต", "เครดิต", "คงเหลือ (ด้านปกติ)"];
   downloadCsv(`ledger-${getFileDateStamp()}.csv`, buildCsv(headers, rows));
   notifySuccess("ส่งออกบัญชีแยกประเภทเรียบร้อย");
 }

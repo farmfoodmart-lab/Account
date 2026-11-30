@@ -23,14 +23,15 @@
     </div>
 
     <form id="journal-entry-form" class="card journal-form" autocomplete="off">
-      <div class="form-title"><h3 id="journal-form-title">บันทึกรายการใหม่</h3><span class="badge warning form-mode">กำลังแก้ไข</span></div>
+      <div class="form-title"><h3 id="journal-form-title">บันทึกรายการใหม่</h3><span class="badge warning form-mode">กำลังแก้ไข</span><label class="switch journal-save-immediately" id="journal-save-immediately-control" hidden><input type="checkbox" id="journal-save-immediately" checked><span class="switch-track" aria-hidden="true"></span><span>บันทึกทันที</span></label></div>
       <div class="form-grid">
         <label class="field"><span class="req">วันที่</span><input type="date" id="journal-entry-date" required></label>
+        <label class="field"><span class="req">เวลา</span><input type="text" id="journal-entry-time" inputmode="numeric" placeholder="HH:MM:SS" autocomplete="off" required></label>
         <label class="field"><span>เลขที่เอกสาร</span><input type="text" id="journal-entry-doc-number" placeholder="สร้างอัตโนมัติ"></label>
         <label class="field"><span>ประเภทรายการ</span><select id="journal-entry-kind"><option value="general">รายการทั่วไป</option><option value="adjusting">รายการปรับปรุง</option><option value="closing">รายการปิดบัญชี</option></select></label>
         <label class="field"><span>ประเภท</span><select id="journal-entry-party-type"><option value="">ทั้งหมด</option><option value="customer">ลูกค้า</option><option value="supplier">ซัพพลายเออร์</option><option value="item">ชื่อรายการ</option></select></label>
-        <label class="field"><span id="journal-entry-party-label">ลูกค้า / ซัพพลายเออร์ / ชื่อรายการ</span><input type="text" id="journal-entry-customer" placeholder="พิมพ์หรือเลือก ชื่อลูกค้า / ซัพพลายเออร์ / ชื่อรายการ"></label>
-        <label class="field"><span>ครบกำหนดชำระ</span><input type="date" id="journal-entry-due" title="ใช้กับรายการลูกหนี้/เจ้าหนี้ — เว้นว่าง = วันที่ + เครดิตเทอม"></label>
+        <label class="field"><span class="req" id="journal-entry-party-label">ลูกค้า / ซัพพลายเออร์ / ชื่อรายการ</span><input type="text" id="journal-entry-customer" placeholder="พิมพ์หรือเลือก ชื่อลูกค้า / ซัพพลายเออร์ / ชื่อรายการ" required></label>
+        <label class="field"><span id="journal-entry-due-label">ครบกำหนดชำระ</span><input type="date" id="journal-entry-due" title="ใช้กับรายการลูกหนี้/เจ้าหนี้ — เว้นว่าง = วันที่ + เครดิตเทอม"></label>
         <label class="field span-all"><span class="req">คำอธิบายรายการ</span><input type="text" id="journal-entry-description" placeholder="เช่น ขายสินค้าเป็นเงินสด ตามใบเสร็จเลขที่ 001" required></label>
       </div>
       <div class="journal-lines">

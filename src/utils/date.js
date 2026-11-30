@@ -30,6 +30,44 @@ export function toIsoDate(value) {
 }
 
 /**
+ * Normalize a time value as HH:mm or HH:mm:ss.
+ * Compact values such as "143045" and partially separated values such as
+ * "14:3045" are accepted for pasted form input.
+ * @param {unknown} value
+ * @param {{ includeSeconds?: boolean }} [options]
+ * @returns {string}
+ */
+export function formatTime(value, { includeSeconds = false } = {}) {
+  if (value == null || value === "") return "";
+  const text = String(value).trim();
+  let match = text.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (!match) {
+    const digits = text.replace(/\D/g, "");
+    if (!/^\d{4}(?:\d{2})?$/.test(digits)) return "";
+    match = [digits, digits.slice(0, 2), digits.slice(2, 4), digits.slice(4, 6) || undefined];
+  }
+
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  const seconds = Number(match[3] || 0);
+  if (hours > 23 || minutes > 59 || seconds > 59) return "";
+  const time = `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+  return includeSeconds ? `${time}:${String(seconds).padStart(2, "0")}` : time;
+}
+
+/**
+ * Current local time for the journal form, including seconds.
+ * @param {Date} [date]
+ * @returns {string}
+ */
+export function formatLocalTime(date = new Date()) {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return "";
+  return [date.getHours(), date.getMinutes(), date.getSeconds()]
+    .map((part) => String(part).padStart(2, "0"))
+    .join(":");
+}
+
+/**
  * ตรวจว่าวันที่อยู่ในช่วง fromDate ถึง toDate หรือไม่ (นับรวมวันขอบทั้งสองด้าน)
  * ถ้าไม่ระบุช่วงเลย ถือว่าอยู่ในช่วงเสมอ
  * @param {unknown} date

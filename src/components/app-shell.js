@@ -38,7 +38,6 @@
     ] },
     { group: "ข้อมูลนำเข้า", items: [
       { id: "import", label: "นำเข้าไฟล์ Excel", icon: "upload", keywords: "import excel นำเข้า" },
-      { id: "incoming-docs", label: "เอกสารรับเข้า", icon: "inbox", keywords: "incoming เอกสาร ซัพพลายเออร์" },
     ] },
     { group: "ระบบ", items: [
       { id: "settings", label: "การตั้งค่า", icon: "gear", keywords: "settings ตั้งค่า สำรอง backup ปิดงวด" },

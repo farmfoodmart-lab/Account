@@ -21,7 +21,7 @@ import { buildSubledger } from "../../src/accounting/subledger.js";
 import { createMonthFilter, getInitialMonthRange } from "../../src/components/month-filter.js";
 import { getLatestMonthRange, getTodayIso, toIsoDate } from "../../src/utils/date.js";
 import { byId } from "../../src/utils/dom.js";
-import { escapeHtml, formatAccounting, formatDate, formatMoney, formatNumber } from "../../src/utils/format.js";
+import { escapeHtml, formatAccounting, formatDate, formatMoney } from "../../src/utils/format.js";
 import { watchDocumentNumbers } from "../../src/components/document-number-alert.js";
 
 /** สีของแต่ละช่วงอายุลูกหนี้ (ลำดับตรงกับ buildAgingBuckets) */
@@ -29,6 +29,65 @@ const AGING_COLORS = ["var(--success)", "var(--warning)", "#d9822b", "var(--type
 
 /** จำนวนรายการล่าสุดที่แสดง */
 const RECENT_ENTRY_LIMIT = 8;
+
+const dashboardMoneyFormatter = new Intl.NumberFormat("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const dashboardNumberFormatter = new Intl.NumberFormat("th-TH", { maximumFractionDigits: 0 });
+
+/** จัดรูปแบบค่าระหว่างนับตัวเลขบนแดชบอร์ด */
+function formatDashboardCount(value, format) {
+  if (format === "money") return dashboardMoneyFormatter.format(value);
+  if (format === "accounting") return formatAccounting(value);
+  if (format === "percent") return `${value.toFixed(1)}%`;
+  return dashboardNumberFormatter.format(Math.round(value));
+}
+
+function dashboardCount(value, format = "money") {
+  const numericValue = Number(value);
+  const target = Number.isFinite(numericValue) ? numericValue : 0;
+  return `<span data-count-up="${target}" data-count-format="${format}">${formatDashboardCount(0, format)}</span>`;
+}
+
+let hasAnimatedDashboardCounts = false;
+let dashboardCountFrame = 0;
+
+function updateDashboardCounts(shouldAnimate) {
+  if (dashboardCountFrame) {
+    window.cancelAnimationFrame(dashboardCountFrame);
+    dashboardCountFrame = 0;
+  }
+  const counts = [...byId("dashboard-view").querySelectorAll("[data-count-up]")].map((element) => ({
+    element,
+    target: Number(element.dataset.countUp),
+    format: element.dataset.countFormat,
+  }));
+  if (!shouldAnimate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    counts.forEach(({ element, target, format }) => {
+      element.textContent = formatDashboardCount(target, format);
+    });
+    return;
+  }
+
+  const duration = 750;
+  let startedAt = null;
+  const update = (timestamp) => {
+    if (startedAt === null) startedAt = timestamp;
+    const progress = Math.min(1, (timestamp - startedAt) / duration);
+    counts.forEach(({ element, target, format }) => {
+      const text = formatDashboardCount(target * progress, format);
+      if (element.textContent !== text) element.textContent = text;
+    });
+    if (progress < 1) {
+      dashboardCountFrame = window.requestAnimationFrame(update);
+      return;
+    }
+    counts.forEach(({ element, target, format }) => {
+      const text = formatDashboardCount(target, format);
+      if (element.textContent !== text) element.textContent = text;
+    });
+    dashboardCountFrame = 0;
+  };
+  dashboardCountFrame = window.requestAnimationFrame(update);
+}
 
 /** ไอคอน SVG จาก app-shell.js */
 const renderIcon = (iconName) => (window.AppIcon ? window.AppIcon(iconName) : "");
@@ -107,11 +166,11 @@ function renderIncomeChart() {
   const netProfit = totalRevenue - totalExpense;
 
   return `<div class="card">
-    <div class="card-head"><h3>รายได้และค่าใช้จ่าย 12 เดือนล่าสุด</h3><span class="muted">กำไรสุทธิ 12 เดือน <strong class="${netProfit >= 0 ? "balanced" : "unbalanced"}">${formatAccounting(netProfit)}</strong></span></div>
+    <div class="card-head"><h3>รายได้และค่าใช้จ่าย 12 เดือนล่าสุด</h3><span class="muted">กำไรสุทธิ 12 เดือน <strong class="${netProfit >= 0 ? "balanced" : "unbalanced"}">${dashboardCount(netProfit, "accounting")}</strong></span></div>
     <div class="chart">${columns}</div><div class="chart-labels">${labels}</div>
     <div class="chart-legend">
-      <span><span class="legend-dot" style="background:var(--type-revenue)"></span>รายได้ ${formatMoney(totalRevenue)}</span>
-      <span><span class="legend-dot" style="background:var(--type-expense)"></span>ค่าใช้จ่าย ${formatMoney(totalExpense)}</span>
+      <span><span class="legend-dot" style="background:var(--type-revenue)"></span>รายได้ ${dashboardCount(totalRevenue)}</span>
+      <span><span class="legend-dot" style="background:var(--type-expense)"></span>ค่าใช้จ่าย ${dashboardCount(totalExpense)}</span>
     </div>
   </div>`;
 }
@@ -127,19 +186,19 @@ function renderHealthCheck(health, balanceSheet) {
       level: "error",
       message: health.isBalanced
         ? "ยอดรวมเดบิตเท่ากับเครดิต (งบทดลองดุล)"
-        : `ยอดรวมเดบิต/เครดิตต่างกัน ${formatMoney(Math.abs(health.totalDebit - health.totalCredit))}`,
+        : `ยอดรวมเดบิต/เครดิตต่างกัน ${dashboardCount(Math.abs(health.totalDebit - health.totalCredit))}`,
       link: "../trial/trial.html",
     },
     {
       passed: !health.unbalancedEntries,
       level: "error",
-      message: health.unbalancedEntries ? `มี ${formatNumber(health.unbalancedEntries)} รายการที่เดบิตไม่เท่ากับเครดิต` : "ทุกรายการบันทึกดุล",
+      message: health.unbalancedEntries ? `มี ${dashboardCount(health.unbalancedEntries, "number")} รายการที่เดบิตไม่เท่ากับเครดิต` : "ทุกรายการบันทึกดุล",
       link: "../journal/journal.html",
     },
     {
       passed: !health.linesWithMissingAccount,
       level: "error",
-      message: health.linesWithMissingAccount ? `มี ${formatNumber(health.linesWithMissingAccount)} บรรทัดอ้างอิงบัญชีที่ถูกลบ` : "ทุกบรรทัดอ้างอิงบัญชีที่มีอยู่",
+      message: health.linesWithMissingAccount ? `มี ${dashboardCount(health.linesWithMissingAccount, "number")} บรรทัดอ้างอิงบัญชีที่ถูกลบ` : "ทุกบรรทัดอ้างอิงบัญชีที่มีอยู่",
       link: "../journal/journal.html",
     },
     {
@@ -151,25 +210,25 @@ function renderHealthCheck(health, balanceSheet) {
     {
       passed: !health.entriesWithoutDate,
       level: "warning",
-      message: health.entriesWithoutDate ? `มี ${formatNumber(health.entriesWithoutDate)} รายการไม่มีวันที่` : "ทุกรายการมีวันที่",
+      message: health.entriesWithoutDate ? `มี ${dashboardCount(health.entriesWithoutDate, "number")} รายการไม่มีวันที่` : "ทุกรายการมีวันที่",
       link: "../journal/journal.html",
     },
     {
       passed: !health.entriesOutsidePeriod,
       level: "warning",
-      message: health.entriesOutsidePeriod ? `มี ${formatNumber(health.entriesOutsidePeriod)} รายการอยู่นอกงวดบัญชี` : "ทุกรายการอยู่ในงวดบัญชี",
+      message: health.entriesOutsidePeriod ? `มี ${dashboardCount(health.entriesOutsidePeriod, "number")} รายการอยู่นอกงวดบัญชี` : "ทุกรายการอยู่ในงวดบัญชี",
       link: "../journal/journal.html",
     },
   ];
 
   const failedCount = checks.filter((check) => !check.passed).length;
   const statusBadge = failedCount
-    ? `<span class="badge danger">${formatNumber(failedCount)} จุดที่ต้องตรวจ</span>`
+    ? `<span class="badge danger">${dashboardCount(failedCount, "number")} จุดที่ต้องตรวจ</span>`
     : '<span class="badge success dot">ปกติ</span>';
   const items = checks.map((check) => {
     let itemClass = "ok";
     if (!check.passed) itemClass = check.level === "warning" ? "warn" : "bad";
-    const text = check.passed ? escapeHtml(check.message) : `<a href="${check.link}">${escapeHtml(check.message)}</a>`;
+    const text = check.passed ? check.message : `<a href="${check.link}">${check.message}</a>`;
     return `<li class="${itemClass}"><span class="mark">${check.passed ? "✓" : "!"}</span><span>${text}</span></li>`;
   }).join("");
 
@@ -192,15 +251,15 @@ function renderReceivableAging(receivableDocuments) {
     ? `<span style="width:${(bucket.amount / totalOutstanding) * 100}%;background:${AGING_COLORS[index]}" title="${escapeHtml(bucket.label)} ${formatMoney(bucket.amount)}"></span>`
     : "")).join("");
   const legendRows = buckets.map((bucket, index) => `<div>
-    <span><span class="legend-dot" style="background:${AGING_COLORS[index]}"></span>${escapeHtml(bucket.label)} <span class="muted">(${formatNumber(bucket.count)})</span></span>
-    <span class="num">${formatMoney(bucket.amount)}</span>
+    <span><span class="legend-dot" style="background:${AGING_COLORS[index]}"></span>${escapeHtml(bucket.label)} <span class="muted">(${dashboardCount(bucket.count, "number")})</span></span>
+    <span class="num">${dashboardCount(bucket.amount)}</span>
   </div>`).join("");
 
   return `<div class="card">
     ${header}
     <div class="meter" role="img" aria-label="สัดส่วนอายุลูกหนี้">${meterSegments}</div>
     <div class="legend-list">${legendRows}
-      <div style="border-top:1px solid var(--border);padding-top:6px"><strong>รวมคงค้าง</strong><strong class="num">${formatMoney(totalOutstanding)}</strong></div>
+      <div style="border-top:1px solid var(--border);padding-top:6px"><strong>รวมคงค้าง</strong><strong class="num">${dashboardCount(totalOutstanding)}</strong></div>
     </div>
   </div>`;
 }
@@ -225,7 +284,7 @@ function renderRecentEntries() {
       <td class="nowrap">${escapeHtml(formatDate(entry.date))}</td>
       <td class="nowrap code">${escapeHtml(entry.docNo || "-")}</td>
       <td>${escapeHtml(entry.desc || "(ไม่มีคำอธิบาย)")}${kindBadge}${customerLine}</td>
-      <td class="right">${formatMoney(calculateEntryTotal(entry))}</td>
+      <td class="right">${dashboardCount(calculateEntryTotal(entry))}</td>
     </tr>`;
   }).join("");
 
@@ -240,10 +299,10 @@ function renderRecentEntries() {
 
 function renderSystemCounts() {
   return `<div class="card"><div class="card-head"><h3>ข้อมูลในระบบ</h3></div><div class="info-grid">
-    <div><small>ผังบัญชี</small><strong>${formatNumber(state.accounts.length)}</strong></div>
-    <div><small>รายการบันทึก</small><strong>${formatNumber(state.entries.length)}</strong></div>
-    <div><small>ลูกค้า</small><strong>${formatNumber(state.customers.length + state.customerNames.length)}</strong></div>
-    <div><small>เอกสารรับเข้า</small><strong>${formatNumber(state.incomingDocs.length)}</strong></div>
+    <div><small>ผังบัญชี</small><strong>${dashboardCount(state.accounts.length, "number")}</strong></div>
+    <div><small>รายการบันทึก</small><strong>${dashboardCount(state.entries.length, "number")}</strong></div>
+    <div><small>ลูกค้า</small><strong>${dashboardCount(state.customers.length + state.customerNames.length, "number")}</strong></div>
+    <div><small>เอกสารรับเข้า</small><strong>${dashboardCount(state.incomingDocs.length, "number")}</strong></div>
   </div></div>`;
 }
 
@@ -282,7 +341,7 @@ function renderDashboard() {
     ? (incomeStatement.profit / incomeStatement.totalRevenue) * 100
     : 0;
   const overdueText = (count, label) => (count
-    ? `<span class="unbalanced">${label} ${formatNumber(count)} รายการ</span>`
+    ? `<span class="unbalanced">${label} ${dashboardCount(count, "number")} รายการ</span>`
     : "ไม่มีรายการเกินกำหนด");
 
   container.innerHTML = `
@@ -295,18 +354,18 @@ function renderDashboard() {
       <a class="quick-action" href="../import/import.html">${renderIcon("upload")}นำเข้า Excel</a>
     </div>
     <div class="cards">
-      <div class="stat accent-revenue"><div class="muted">รายได้</div><div class="stat-value">${formatMoney(incomeStatement.totalRevenue)}</div><div class="stat-sub">${formatNumber(incomeStatement.revenue.length)} บัญชีรายได้</div></div>
-      <div class="stat accent-expense"><div class="muted">ค่าใช้จ่าย</div><div class="stat-value">${formatMoney(incomeStatement.totalExpense)}</div><div class="stat-sub">${formatNumber(incomeStatement.expense.length)} บัญชีค่าใช้จ่าย</div></div>
-      <div class="stat"><div class="muted">${isProfit ? "กำไรสุทธิ" : "ขาดทุนสุทธิ"}</div><div class="stat-value ${isProfit ? "balanced" : "unbalanced"}">${formatMoney(Math.abs(incomeStatement.profit))}</div><div class="stat-sub">อัตรากำไรสุทธิ ${profitMargin.toFixed(1)}%</div></div>
-      <div class="stat${receivableSummary.overdueCount ? " is-alert" : ""}"><div class="muted">ลูกหนี้คงค้าง</div><div class="stat-value">${formatMoney(receivableSummary.outstandingTotal)}</div><div class="stat-sub">${overdueText(receivableSummary.overdueCount, "เกินกำหนด")}</div></div>
-      <div class="stat${payableSummary.overdueCount ? " is-alert" : ""}"><div class="muted">เจ้าหนี้คงค้าง</div><div class="stat-value">${formatMoney(payableSummary.outstandingTotal)}</div><div class="stat-sub">${overdueText(payableSummary.overdueCount, "เกินกำหนดชำระ")}</div></div>
+      <div class="stat accent-revenue"><div class="muted">รายได้</div><div class="stat-value">${dashboardCount(incomeStatement.totalRevenue)}</div><div class="stat-sub">${dashboardCount(incomeStatement.revenue.length, "number")} บัญชีรายได้</div></div>
+      <div class="stat accent-expense"><div class="muted">ค่าใช้จ่าย</div><div class="stat-value">${dashboardCount(incomeStatement.totalExpense)}</div><div class="stat-sub">${dashboardCount(incomeStatement.expense.length, "number")} บัญชีค่าใช้จ่าย</div></div>
+      <div class="stat"><div class="muted">${isProfit ? "กำไรสุทธิ" : "ขาดทุนสุทธิ"}</div><div class="stat-value ${isProfit ? "balanced" : "unbalanced"}">${dashboardCount(Math.abs(incomeStatement.profit))}</div><div class="stat-sub">อัตรากำไรสุทธิ ${dashboardCount(profitMargin, "percent")}</div></div>
+      <div class="stat${receivableSummary.overdueCount ? " is-alert" : ""}"><div class="muted">ลูกหนี้คงค้าง</div><div class="stat-value">${dashboardCount(receivableSummary.outstandingTotal)}</div><div class="stat-sub">${overdueText(receivableSummary.overdueCount, "เกินกำหนด")}</div></div>
+      <div class="stat${payableSummary.overdueCount ? " is-alert" : ""}"><div class="muted">เจ้าหนี้คงค้าง</div><div class="stat-value">${dashboardCount(payableSummary.outstandingTotal)}</div><div class="stat-sub">${overdueText(payableSummary.overdueCount, "เกินกำหนดชำระ")}</div></div>
     </div>
     <div class="card">
       <div class="card-head"><h3>สมการบัญชี</h3><span class="badge ${balanceSheet.isBalanced ? "success" : "danger"} dot">${balanceSheet.isBalanced ? "สมดุล" : "ไม่สมดุล"}</span></div>
       <div class="equation">
-        <div><small>สินทรัพย์</small><strong>${formatAccounting(balanceSheet.totalAssets)}</strong></div><span class="op">=</span>
-        <div><small>หนี้สิน</small><strong>${formatAccounting(balanceSheet.totalLiabilities)}</strong></div><span class="op">+</span>
-        <div><small>ส่วนของเจ้าของ (รวมกำไรที่ยังไม่ปิดบัญชี)</small><strong>${formatAccounting(balanceSheet.totalEquity)}</strong></div>
+        <div><small>สินทรัพย์</small><strong>${dashboardCount(balanceSheet.totalAssets, "accounting")}</strong></div><span class="op">=</span>
+        <div><small>หนี้สิน</small><strong>${dashboardCount(balanceSheet.totalLiabilities, "accounting")}</strong></div><span class="op">+</span>
+        <div><small>ส่วนของเจ้าของ (รวมกำไรที่ยังไม่ปิดบัญชี)</small><strong>${dashboardCount(balanceSheet.totalEquity, "accounting")}</strong></div>
       </div>
     </div>
     <div class="grid-3">
@@ -320,6 +379,8 @@ function renderDashboard() {
         ${renderSystemCounts()}
       </div>
     </div>`;
+  updateDashboardCounts(!hasAnimatedDashboardCounts);
+  hasAnimatedDashboardCounts = true;
 }
 
 const DASHBOARD_COLLECTIONS = ["accounts", "entries", "customers", "customerNames", "customerCosts", "incomingDocs"];
