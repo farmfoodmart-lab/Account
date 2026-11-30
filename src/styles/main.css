@@ -713,6 +713,7 @@ tr.is-muted td { color: var(--faint); }
 .journal-lines-head .right { text-align: right; }
 .journal-line + .journal-line { border-top: 1px dashed var(--border); }
 .journal-line select, .journal-line input { width: 100%; }
+.journal-line .journal-line-debit, .journal-line .journal-line-credit { text-align: right; }
 .journal-line-number { color: var(--faint); font-size: 0.8rem; text-align: center; font-variant-numeric: tabular-nums; }
 .journal-line .journal-line-remove { width: 34px; min-height: 34px; padding: 0; border-color: transparent; background: transparent; color: var(--faint); font-size: 1.1rem; }
 .journal-line .journal-line-remove:hover { color: var(--danger); background: var(--danger-soft); }
