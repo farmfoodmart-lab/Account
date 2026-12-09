@@ -17,7 +17,7 @@
  * });
  * onDataRefresh(() => { monthFilter.refresh(); renderPage(); });
  */
-import { getLatestMonthRange, getMonthRange, toIsoDate } from "../utils/date.js";
+import { getMonthRange, toIsoDate } from "../utils/date.js";
 
 /** คีย์ localStorage ของเดือนที่เลือกล่าสุด ("YYYY-MM") */
 const SELECTED_MONTH_STORAGE_KEY = "selected_month";
@@ -34,11 +34,11 @@ export function getSelectedMonth() {
 }
 
 /**
- * จำเดือนที่เลือก ให้หน้าอื่นใช้เดือนเดียวกัน
- * @param {string} month "YYYY-MM"
+ * จำเดือนที่เลือก ให้หน้าอื่นใช้เดือนเดียวกัน ("" = ทุกเดือน)
+ * @param {string} month "YYYY-MM" หรือ "" สำหรับทุกเดือน
  */
 export function rememberSelectedMonth(month) {
-  if (!MONTH_PATTERN.test(month)) return;
+  if (month !== "" && !MONTH_PATTERN.test(month)) return;
   try {
     localStorage.setItem(SELECTED_MONTH_STORAGE_KEY, month);
   } catch {
@@ -47,13 +47,14 @@ export function rememberSelectedMonth(month) {
 }
 
 /**
- * ช่วงวันที่เริ่มต้นของหน้า: เดือนที่เลือกไว้ล่าสุด (ถ้ามี) ไม่เช่นนั้นเดือนล่าสุดที่มีรายการ
+ * ช่วงวันที่เริ่มต้นของหน้า: เดือนที่เลือกไว้ล่าสุด (ถ้ามี) ไม่เช่นนั้นแสดงทุกรายการ (ไม่จำกัดเดือน)
  * @param {Array<{ date?: unknown }>} records
  * @returns {{ from: string, to: string }}
  */
 export function getInitialMonthRange(records) {
   const month = getSelectedMonth();
-  return month ? getMonthRange(`${month}-01`) : getLatestMonthRange(records);
+  if (month === "" || month === "all") return { from: "", to: "" };
+  return month ? getMonthRange(`${month}-01`) : { from: "", to: "" };
 }
 
 const THAI_MONTH_NAMES = [
@@ -98,12 +99,18 @@ export function createMonthFilter({ fromInput, toInput, getRecords, onSelect }) 
   function sync() {
     const month = getRangeMonth();
     if (month) rememberSelectedMonth(month);
+    else if (fromInput.value === "" && toInput.value === "") rememberSelectedMonth("");
     if (month && ![...select.options].some((option) => option.value === month)) {
-      // แทรกตามลำดับเดือน (เก่า → ใหม่)
       const nextOption = [...select.options].find((option) => option.value && option.value > month);
       select.add(new Option(formatMonthLabel(month), month), nextOption || null);
     }
-    select.value = month;
+    if (month && [...select.options].some((o) => o.value === month)) {
+      select.value = month;
+    } else if (fromInput.value === "" && toInput.value === "") {
+      select.value = "all";
+    } else {
+      select.value = "";
+    }
   }
 
   function refresh() {
@@ -112,14 +119,21 @@ export function createMonthFilter({ fromInput, toInput, getRecords, onSelect }) 
       const isoDate = toIsoDate(record.date);
       if (isoDate) months.add(isoDate.slice(0, 7));
     });
-    select.innerHTML = '<option value="">กำหนดเอง</option>';
+    select.innerHTML = '<option value="all">ทุกเดือน</option>';
     // เรียงจากเดือนเก่าไปเดือนใหม่ (ม.ค. → ธ.ค.)
     [...months].sort().forEach((month) => select.add(new Option(formatMonthLabel(month), month)));
+    select.add(new Option("กำหนดเอง", ""));
     sync();
   }
 
   /** เปลี่ยนไปเดือนที่ระบุ แล้วให้หน้าวาดใหม่ */
   function selectMonth(month) {
+    if (month === "all") {
+      fromInput.value = "";
+      toInput.value = "";
+      onSelect({ from: "", to: "" });
+      return;
+    }
     const monthRange = getMonthRange(`${month}-01`);
     fromInput.value = monthRange.from;
     toInput.value = monthRange.to;
@@ -127,16 +141,22 @@ export function createMonthFilter({ fromInput, toInput, getRecords, onSelect }) 
   }
 
   select.addEventListener("change", () => {
-    if (!select.value) return; // "กำหนดเอง" = ใช้ช่องวันที่ตามเดิม
+    if (select.value === "") return; // "กำหนดเอง" = ใช้ช่องวันที่ตามเดิม
     rememberSelectedMonth(select.value);
     selectMonth(select.value);
   });
 
-  // แท็บอื่นเลือกเดือนใหม่ → แท็บนี้เปลี่ยนตาม (เฉพาะเมื่อกำลังดูแบบรายเดือนอยู่)
+  // แท็บอื่นเลือกเดือนใหม่ → แท็บนี้เปลี่ยนตาม
   window.addEventListener("storage", (event) => {
-    if (event.key !== SELECTED_MONTH_STORAGE_KEY || !MONTH_PATTERN.test(event.newValue || "")) return;
-    const currentMonth = getRangeMonth();
-    if (currentMonth && currentMonth !== event.newValue) selectMonth(event.newValue);
+    if (event.key !== SELECTED_MONTH_STORAGE_KEY) return;
+    const newValue = event.newValue || "";
+    if (newValue !== "" && newValue !== "all" && !MONTH_PATTERN.test(newValue)) return;
+    if (newValue === "all") {
+      if (fromInput.value || toInput.value) selectMonth("all");
+    } else if (newValue !== "") {
+      const currentMonth = getRangeMonth();
+      if (currentMonth !== newValue) selectMonth(newValue);
+    }
   });
 
   // ช่องวันที่เปลี่ยน (ผู้ใช้แก้ หรือโค้ดของหน้าตั้งค่า .value) → อัปเดตช่องเดือนตาม

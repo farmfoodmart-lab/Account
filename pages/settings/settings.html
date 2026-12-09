@@ -101,6 +101,13 @@
         <div class="backup-actions"><button type="button" id="doc-number-repair">ซ่อมแซมลำดับเลขที่เอกสาร</button></div>
       </div>
 
+      <div class="card stack" id="credit-sale-merge-card">
+        <div class="card-head"><h3>รวมเอกสารขายเชื่อรายวัน</h3><span id="credit-sale-merge-status"></span></div>
+        <p class="muted">รวมรายการขายเชื่อที่นำเข้าจากไฟล์ “รายชื่อลูกค้าพร้อมต้นทุน” ให้ลูกค้าเดียวกันในวันเดียวกันเหลือเอกสารเดียว (ยอดลูกหนี้ รายได้ ต้นทุน รวมกัน) แล้วเรียงเลขที่เอกสารใหม่ — ไม่แตะงวดที่ปิดแล้ว การนำเข้าไฟล์ครั้งต่อไปรวมให้อัตโนมัติ</p>
+        <p id="credit-sale-merge-detail" class="muted"></p>
+        <div class="backup-actions"><button type="button" id="credit-sale-merge">รวมเอกสารขายเชื่อรายวัน</button></div>
+      </div>
+
       <div class="card stack" id="journal-audit-card" hidden>
         <div class="card-head"><h3>ผลการตรวจสอบความผิดพลาด</h3><span id="journal-audit-status"></span></div>
         <p class="muted">ตรวจเลขที่เอกสาร (ไม่มีเลขที่ เลขซ้ำ ข้ามเลข เรียงไม่ตรงวันที่ ปีเดือนไม่ตรงวันที่ รหัสเอกสารไม่ตรงบัญชี) และตัวรายการ (เดบิตไม่เท่าเครดิต บัญชีไม่มีในผังบัญชี วันที่ผิด บรรทัดติดลบ/มีทั้งเดบิตและเครดิต รายการไม่มียอดเงิน) — ตรวจอย่างเดียว ไม่แก้ข้อมูล · ปัญหาเลขที่เอกสารแก้ได้ด้วยปุ่มซ่อมแซมด้านบน ปัญหาตัวรายการให้กดเลขที่เพื่อไปแก้ในสมุดรายวัน</p>

@@ -31,6 +31,8 @@ const toDateInput = byId("ledger-to");
 const searchInput = byId("ledger-search");
 const hideInactiveCheckbox = byId("ledger-hide-empty");
 const includeOpeningCheckbox = byId("ledger-include-opening");
+const bankBalanceCheckbox = byId("ledger-bank-balance");
+const sortAscCheckbox = byId("ledger-sort-asc");
 const ledgerContainer = byId("ledger-view");
 const toggleAllButton = byId("ledger-toggle-all");
 
@@ -42,10 +44,25 @@ try {
   includeOpeningCheckbox.checked = true; // เบราว์เซอร์ปิดกั้น localStorage → ใช้ค่าเริ่มต้น (เปิด)
 }
 
+/** จำสถานะสวิตช์ "ยอดตามบัญชีธนาคาร" ไว้ในเครื่อง (ค่าเริ่มต้น = เปิด = คำนวณจากรายการที่กรอง) */
+const BANK_BALANCE_STORAGE_KEY = "ledger-bank-balance";
+try {
+  bankBalanceCheckbox.checked = localStorage.getItem(BANK_BALANCE_STORAGE_KEY) !== "0";
+} catch {
+  bankBalanceCheckbox.checked = true;
+}
+
 /**
  * ดัชนีรายการของแต่ละบัญชี เรียงตามวันที่ → เวลา → id (ลำดับการสร้าง)
  * @type {Map<string, Array<{ entry: object, line: object, isoDate: string }>>}
  */
+const SORT_ASC_STORAGE_KEY = "ledger-sort-asc";
+try {
+  sortAscCheckbox.checked = localStorage.getItem(SORT_ASC_STORAGE_KEY) === "1";
+} catch {
+  sortAscCheckbox.checked = false;
+}
+
 let postingsByAccountId = new Map();
 
 /** แคชผลคำนวณของแต่ละบัญชีสำหรับตัวกรองปัจจุบัน (ล้างทุกครั้งที่ตัวกรองเปลี่ยน) */
@@ -95,8 +112,9 @@ function renderBalance(account, balance) {
 
 /**
  * คำนวณบัญชีแยกประเภทของบัญชีหนึ่งตามตัวกรองปัจจุบัน
- * - รายการก่อน "ตั้งแต่วันที่" รวมเป็นยอดยกมา เฉพาะเมื่อติ๊ก "รวมยอดยกมา" (ไม่ติ๊ก = ไม่นับ)
- * - รายการที่ไม่ตรงคำค้นหาจะไม่แสดง แต่ยังนับในยอดคงเหลือสะสม (ยอดจึงถูกต้องเสมอ)
+ * - โหมดธนาคาร (สวิตช์ปิด): ยอดยกมานับจากทุกรายการก่อน "จากวันที่" (ยอดจริงของบัญชี)
+ * - โหมดรายการที่กรอง (สวิตช์เปิด): ยอดยกมานับเฉพาะรายการที่ตรงคำค้นหา ก่อน "จากวันที่"
+ * - รายการในช่วงวันที่ที่ไม่ตรงคำค้นหาจะไม่แสดงในตาราง แต่โหมดธนาคารจะไม่นับในยอดสะสม
  * @returns {{ openingBalance: number, closingBalance: number, totalDebit: number, totalCredit: number,
  *             rows: Array<{ entry: object, debit: number, credit: number, runningBalance: number }> }}
  */
@@ -107,6 +125,7 @@ function calculateAccountLedger(account) {
   const toDate = toDateInput.value;
   const searchText = searchInput.value.trim().toLowerCase();
   const includeOpening = includeOpeningCheckbox.checked;
+  const bankMode = !bankBalanceCheckbox.checked;
   const normalSideSign = isDebitNormal(account.type) ? 1 : -1;
   let openingBalance = 0;
   let periodChange = 0;
@@ -118,17 +137,27 @@ function calculateAccountLedger(account) {
     const debit = Number(line.debit) || 0;
     const credit = Number(line.credit) || 0;
     const change = normalSideSign * (debit - credit);
+    const searchableText = `${entry.desc || ""} ${entry.docNo || ""} ${entry.customerName || ""}`.toLowerCase();
+    const matchesSearch = !searchText || searchableText.includes(searchText);
 
-    if (fromDate && isoDate && isoDate < fromDate) {
-      if (includeOpening) openingBalance += change;
+    const inPeriod = (!fromDate || isoDate >= fromDate) && (!toDate || isoDate <= toDate);
+
+    if (!inPeriod) {
+      // รายการก่อน "จากวันที่" → รวมเป็นยอดยกมา
+      if (bankMode) {
+        // โหมดธนาคาร: นับทุกรายการก่อนช่วงที่เลือก (ยอดจริงของบัญชี)
+        openingBalance += change;
+      } else if (includeOpening && matchesSearch) {
+        // โหมดรายการที่กรอง: นับเฉพาะรายการที่ตรงคำค้นหา
+        openingBalance += change;
+      }
       return;
     }
-    if (toDate && isoDate && isoDate > toDate) return;
+
+    // รายการในช่วงวันที่
+    if (!matchesSearch) return;
 
     periodChange += change;
-    const searchableText = `${entry.desc || ""} ${entry.docNo || ""} ${entry.customerName || ""}`.toLowerCase();
-    if (searchText && !searchableText.includes(searchText)) return;
-
     totalDebit += debit;
     totalCredit += credit;
     rows.push({ entry, debit, credit, runningBalance: openingBalance + periodChange });
@@ -150,7 +179,8 @@ function renderAccountDetail(account) {
   const openingRow = includeOpeningCheckbox.checked
     ? `<tr class="opening"><td class="nowrap">${fromDateInput.value ? escapeHtml(formatDate(fromDateInput.value)) : ""}</td><td></td><td>ยอดยกมา</td><td></td><td></td><td class="right">${renderBalance(account, ledger.openingBalance)}</td></tr>`
     : "";
-  const postingRows = ledger.rows.map((row) => `<tr>
+  const displayRows = sortAscCheckbox.checked ? ledger.rows : [...ledger.rows].reverse();
+  const postingRows = displayRows.map((row) => `<tr>
     <td class="nowrap">${escapeHtml(formatDate(row.entry.date))}${formatTime(row.entry.time) ? `<span class="cell-sub">${escapeHtml(formatTime(row.entry.time))}</span>` : ""}</td>
     <td class="code">${escapeHtml(row.entry.docNo || "")}</td>
     <td>${escapeHtml(row.entry.desc || "")}${row.entry.customerName ? `<span class="cell-sub">${escapeHtml(row.entry.customerName)}</span>` : ""}</td>
@@ -302,7 +332,21 @@ includeOpeningCheckbox.addEventListener("change", () => {
   }
   renderLedger();
 });
-searchInput.addEventListener("input", debounce(renderLedger, 200));
+bankBalanceCheckbox.addEventListener("change", () => {
+  try {
+    localStorage.setItem(BANK_BALANCE_STORAGE_KEY, bankBalanceCheckbox.checked ? "1" : "0");
+  } catch {
+    // เบราว์เซอร์ปิดกั้นการจำค่า → ใช้ได้เฉพาะครั้งนี้
+  }
+  renderLedger();
+});
+sortAscCheckbox.addEventListener("change", () => {
+  try {
+    localStorage.setItem(SORT_ASC_STORAGE_KEY, sortAscCheckbox.checked ? "1" : "0");
+  } catch {
+  }
+  renderLedger();
+});
 
 if (await loadData(["accounts", "entries"])) {
   watchDocumentNumbers();

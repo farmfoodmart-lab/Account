@@ -27,8 +27,10 @@
       <label>ตั้งแต่ <input type="date" id="ledger-from"></label>
       <label>ถึง <input type="date" id="ledger-to"></label>
       <label class="grow">ค้นหารายการ <input type="search" id="ledger-search" placeholder="คำอธิบาย / เลขที่เอกสาร"></label>
-      <label class="check switch" title="เปิด = แสดงยอดยกมาเป็นบรรทัดแรกของแต่ละบัญชี และนับรวมในยอดคงเหลือ · ปิด = นับเฉพาะรายการในช่วงที่เลือก"><input type="checkbox" id="ledger-include-opening"><span class="switch-track" aria-hidden="true"></span><span>ยอดยกมา</span></label>
       <label class="check"><input type="checkbox" id="ledger-hide-empty" checked> ซ่อนบัญชีที่ไม่มีความเคลื่อนไหว</label>
+      <label class="check switch" title="เปิด = แสดงยอดยกมาเป็นบรรทัดแรกของแต่ละบัญชี และนับรวมในยอดคงเหลือ · ปิด = นับเฉพาะรายการในช่วงที่เลือก"><input type="checkbox" id="ledger-include-opening"><span class="switch-track" aria-hidden="true"></span><span>ยอดยกมา</span></label>
+      <label class="check switch" title="เปิด = คำนวณยอดคงเหลือจากรายการที่อยู่ในตัวกรอง (ช่วงวันที่ / คำค้นหา) · ปิด = คำนวณยอดคงเหลือตามยอดจริงของบัญชีธนาคาร (สะสมจากทุกรายการ ไม่คำนึงตัวกรองวันที่)"><input type="checkbox" id="ledger-bank-balance" checked><span class="switch-track" aria-hidden="true"></span><span>ยอดตามรายการที่กรอง</span></label>
+      <label class="check switch" title="เปิด = เรียงรายการตามวันที่จากน้อยไปมาก · ปิด = เรียงจากมากไปน้อย"><input type="checkbox" id="ledger-sort-asc"><span class="switch-track" aria-hidden="true"></span><span>เรียงวันที่จากน้อยไปมาก</span></label>
     </div>
     <div id="ledger-view"><div class="skeleton"></div></div>
   </main>

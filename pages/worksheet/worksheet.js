@@ -141,7 +141,7 @@ function renderWorksheet() {
       <span>${isTrialBalanced ? "✓ งบทดลองดุล" : "✕ งบทดลองไม่ดุล"}</span>
       <span style="margin-left:auto"><strong>${netProfit >= 0 ? "กำไรสุทธิ" : "ขาดทุนสุทธิ"} ${formatMoney(Math.abs(netProfit))}</strong></span>
     </div>
-    <div class="table-wrap tall"><table class="worksheet-table" style="min-width:960px">
+    <div class="table-wrap"><table class="worksheet-table" style="min-width:960px">
       <thead>
         <tr><th rowspan="2">ชื่อบัญชี</th><th rowspan="2" class="col-code center">เลขที่</th><th colspan="2" class="band">งบทดลอง</th><th colspan="2" class="band">งบกำไรขาดทุน</th><th colspan="2" class="band">งบดุล</th></tr>
         <tr>${'<th class="center band">เดบิต</th><th class="center">เครดิต</th>'.repeat(AMOUNT_COLUMNS.length / 2)}</tr>

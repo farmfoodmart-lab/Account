@@ -27,6 +27,7 @@ import {
 } from "../../src/accounting/journal.js";
 import { PAYMENT_METHODS, THAI_BANKS, getDefaultSupplierPayment } from "../../src/accounting/payment-methods.js";
 import { sortEntriesByDate, upsertJournalEntry } from "../../src/accounting/posting.js";
+import { planCreditSaleMerge } from "../../src/accounting/credit-sale-merge.js";
 import { DEFAULT_CREDIT_DAYS } from "../../src/accounting/subledger.js";
 import { notifyError, notifySuccess } from "../../src/components/notifications.js";
 import { confirmDialog } from "../../src/components/dialogs.js";
@@ -152,6 +153,7 @@ function renderSettingsPage() {
   renderClosingPreview();
   renderDataCounts();
   renderDocumentNumberRepair();
+  renderCreditSaleMerge();
   const hasRepairIssues = getDocumentNumberPlan().changedCount > 0;
   if (journalAudit && (journalAudit.entries !== state.entries || journalAudit.accounts !== state.accounts)) runJournalAudit();
   else if (!journalAudit && hasRepairIssues) runJournalAudit();
@@ -391,6 +393,73 @@ async function repairDocumentNumbers() {
 }
 
 /* ------------------------------------------------------------------ */
+/* รวมเอกสารขายเชื่อรายวัน (1 ลูกค้าต่อ 1 วัน = 1 เอกสาร)                    */
+/* ------------------------------------------------------------------ */
+
+let creditSaleMergeCheck = { entries: null, customerCosts: null, lockDate: null, plan: null };
+function getCreditSaleMergePlan() {
+  const lockDate = state.settings.lockDate || "";
+  if (creditSaleMergeCheck.entries !== state.entries || creditSaleMergeCheck.customerCosts !== state.customerCosts
+    || creditSaleMergeCheck.lockDate !== lockDate) {
+    creditSaleMergeCheck = {
+      entries: state.entries, customerCosts: state.customerCosts, lockDate,
+      plan: planCreditSaleMerge(state.entries, state.customerCosts),
+    };
+  }
+  return creditSaleMergeCheck.plan;
+}
+
+let isMergingCreditSales = false;
+
+function renderCreditSaleMerge() {
+  if (isMergingCreditSales) return;
+  const plan = getCreditSaleMergePlan();
+  const mergeButton = byId("credit-sale-merge");
+  mergeButton.disabled = !plan.groupCount || isDocumentNumberRepairPending();
+  if (!plan.groupCount) {
+    byId("credit-sale-merge-status").innerHTML = '<span class="badge success dot">รวมแล้ว</span>';
+    byId("credit-sale-merge-detail").textContent = "ไม่มีลูกค้าที่มีเอกสารขายเชื่อหลายใบในวันเดียวกัน";
+    return;
+  }
+  byId("credit-sale-merge-status").innerHTML = `<span class="badge warning dot">รวมได้ ${formatNumber(plan.groupCount)} เอกสาร</span>`;
+  byId("credit-sale-merge-detail").textContent = [
+    `${formatNumber(plan.groupCount + plan.removedCount)} รายการ จะรวมเหลือ ${formatNumber(plan.groupCount)} เอกสาร (ลูกค้า + วันที่)`,
+    plan.skippedLockedCount ? `· ไม่แตะ ${formatNumber(plan.skippedLockedCount)} รายการในงวดที่ปิดแล้ว` : "",
+  ].filter(Boolean).join(" ");
+}
+
+async function mergeCreditSales() {
+  const plan = getCreditSaleMergePlan();
+  if (!plan.groupCount) return;
+  const message = [
+    "รวมรายการขายเชื่อที่นำเข้าจากไฟล์ ให้ลูกค้าเดียวกันในวันเดียวกันเหลือเอกสารเดียว",
+    `• ${formatNumber(plan.groupCount + plan.removedCount)} รายการ → ${formatNumber(plan.groupCount)} เอกสาร (ลดลง ${formatNumber(plan.removedCount)} รายการ)`,
+    "• ยอดลูกหนี้ รายได้ ต้นทุนขาย และสินค้าคงเหลือ รวมกันในเอกสารเดียว — ยอดรวมในงบไม่เปลี่ยน",
+    "• จากนั้นเรียงเลขที่เอกสารใหม่ให้ต่อเนื่อง (เลขที่เดิมจะเปลี่ยน)",
+    "",
+    "ย้อนกลับไม่ได้ แนะนำให้ดาวน์โหลดไฟล์สำรองก่อน (การ์ดสำรอง / กู้คืนข้อมูล ด้านล่าง)",
+  ].join("\n");
+  if (!(await confirmDialog(message, { title: "รวมเอกสารขายเชื่อรายวัน", confirmText: "รวมเอกสาร", tone: "primary" }))) return;
+
+  isMergingCreditSales = true;
+  byId("credit-sale-merge").disabled = true;
+  byId("credit-sale-merge-detail").textContent = "กำลังรวมเอกสาร — อย่าปิดหรือเปลี่ยนหน้าจนกว่าจะเสร็จ";
+  let isSaved = false;
+  try {
+    // วางแผนใหม่จากข้อมูลล่าสุด แล้วเรียงเลขที่ในการบันทึกครั้งเดียวกัน
+    const freshPlan = planCreditSaleMerge(state.entries, state.customerCosts);
+    const changes = { entries: planDocumentNumberRepair(freshPlan.entries).entries };
+    if (freshPlan.customerCostsChanged) changes.customerCosts = freshPlan.customerCosts;
+    isSaved = await commitChanges(changes);
+  } finally {
+    isMergingCreditSales = false;
+  }
+  renderSettingsPage();
+  if (isSaved) notifySuccess(`รวมเอกสารขายเชื่อเรียบร้อย เหลือ ${formatNumber(plan.groupCount)} เอกสาร (ลดลง ${formatNumber(plan.removedCount)} รายการ)`);
+  else notifyError("รวมเอกสารขายเชื่อไม่สำเร็จ ข้อมูลยังเหมือนเดิม");
+}
+
+/* ------------------------------------------------------------------ */
 /* ตรวจสอบความผิดพลาด (เลขที่เอกสาร + ตัวรายการ) — อ่านอย่างเดียว           */
 /* ------------------------------------------------------------------ */
 
@@ -560,6 +629,7 @@ byId("close-run").addEventListener("click", createClosingEntry);
 byId("lock-save").addEventListener("click", lockPeriod);
 byId("lock-clear").addEventListener("click", unlockPeriod);
 byId("doc-number-repair").addEventListener("click", repairDocumentNumbers);
+byId("credit-sale-merge").addEventListener("click", mergeCreditSales);
 byId("backup-export").addEventListener("click", downloadBackup);
 backupFileInput.addEventListener("change", restoreBackup);
 

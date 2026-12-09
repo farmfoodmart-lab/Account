@@ -1214,11 +1214,17 @@ function renderEntryList() {
     return;
   }
 
-  // ล่าสุดอยู่บน: เรียงวันที่จากใหม่ไปเก่า แล้วตามเวลา แล้วตามเลขที่เอกสาร
-  const sortedEntries = filteredEntries.slice().sort((leftEntry, rightEntry) =>
-    (toIsoDate(rightEntry.date) || "").localeCompare(toIsoDate(leftEntry.date) || "")
-    || getEntrySortTime(rightEntry).localeCompare(getEntrySortTime(leftEntry))
-    || String(rightEntry.docNo || "").localeCompare(String(leftEntry.docNo || ""), "th-TH", { numeric: true }));
+  // เรียงลำดับรายการ: ปิด = ล่าสุดอยู่บนสุด (ใหม่→เก่า) · เปิด = เก่าไปใหม่ตามวันที่และเวลา
+  const sortAscending = filterInputs.sortAscending.checked;
+  const sortedEntries = filteredEntries.slice().sort((leftEntry, rightEntry) => {
+    const dateCompare = (toIsoDate(leftEntry.date) || "").localeCompare(toIsoDate(rightEntry.date) || "");
+    if (dateCompare !== 0) return sortAscending ? dateCompare : -dateCompare;
+    const timeCompare = getEntrySortTime(leftEntry).localeCompare(getEntrySortTime(rightEntry));
+    if (timeCompare !== 0) return sortAscending ? timeCompare : -timeCompare;
+    return sortAscending
+      ? String(leftEntry.docNo || "").localeCompare(String(rightEntry.docNo || ""), "th-TH", { numeric: true })
+      : String(rightEntry.docNo || "").localeCompare(String(leftEntry.docNo || ""), "th-TH", { numeric: true });
+  });
   const visibleEntries = sortedEntries.slice(0, visibleEntryLimit);
   const sumLines = (field) => visibleEntries.reduce(
     (total, entry) => total + entry.lines.reduce((entryTotal, line) => entryTotal + (Number(line[field]) || 0), 0), 0);
@@ -1293,6 +1299,7 @@ const filterInputs = {
   to: byId("journal-entry-filter-end-date"),
   searchText: byId("journal-entry-filter-text"),
   kind: byId("journal-entry-filter-kind"),
+  sortAscending: byId("journal-sort-ascending"),
 };
 
 /** ตัวเลือกเดือนของตัวกรองรายการ (สร้างหลังโหลดข้อมูล) */
@@ -1377,6 +1384,7 @@ filterInputs.from.addEventListener("change", applyListFilters);
 filterInputs.to.addEventListener("change", applyListFilters);
 filterInputs.kind.addEventListener("change", applyListFilters);
 filterInputs.searchText.addEventListener("input", debounce(applyListFilters, 180));
+filterInputs.sortAscending.addEventListener("change", renderEntryList);
 
 // ระหว่างพิมพ์ชื่อ: ชื่อตรงกับรายการ → เลือกประเภทให้ทันที
 partyInput.addEventListener("input", () => autoDetectPartyType(false));

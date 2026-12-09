@@ -18,7 +18,7 @@ import {
   resolvePartyText,
 } from "../../src/accounting/customers.js";
 import { getEntryDocumentPrefix, isDateLocked } from "../../src/accounting/journal.js";
-import { buildCreditSaleWithCostLines } from "../../src/accounting/posting.js";
+import { buildCreditSaleWithCostLines, roundMoney } from "../../src/accounting/posting.js";
 import { notifyError, notifySuccess } from "../../src/components/notifications.js";
 import { renderImportedFileList } from "../../src/components/imported-file-list.js";
 import { formatTime, toIsoDate } from "../../src/utils/date.js";
@@ -161,7 +161,8 @@ function parseSupplierNames(rows, fileId) {
 }
 
 /**
- * รายชื่อลูกค้าพร้อมต้นทุน: เก็บข้อมูล และลงบัญชีให้ทุกแถว (1 แถว = 1 รายการในสมุดรายวัน)
+ * รายชื่อลูกค้าพร้อมต้นทุน: เก็บข้อมูล และลงบัญชีให้
+ * - แถวที่ลูกค้าเดียวกันในวันเดียวกัน (ในไฟล์เดียวกัน) รวมเป็นแถวเดียว = 1 รายการในสมุดรายวัน
  *   Dr ลูกหนี้การค้า (ราคาขาย)   Cr รายได้ (ราคาขาย)
  *   Dr ต้นทุนขาย (ราคาทุน)       Cr สินค้าคงเหลือ (ราคาทุน)
  * - ชื่อลูกค้าในไฟล์เป็นคู่ค้าของรายการ (จึงแสดงในทะเบียนลูกหนี้)
@@ -169,16 +170,24 @@ function parseSupplierNames(rows, fileId) {
  * - แถวที่ไม่มีวันที่ หรืออยู่ในงวดที่ปิดแล้ว: เก็บข้อมูลไว้แต่ไม่ลงบัญชี
  */
 function parseCustomerCosts(rows, fileId) {
-  const newRecords = rows
-    .map((row) => ({
-      id: createId(),
-      date: formatDate(readCell(row, ["วันที่", "date", "Date"])),
-      name: readText(row, ["ชื่อลูกค้า", "name", "Name"]),
-      cost: readNumber(row, ["ราคาทุน", "cost", "Cost"]),
-      price: readNumber(row, ["ราคาขาย", "price", "Price", "sale"]),
-      fileId,
-    }))
-    .filter((record) => record.name || record.date || record.cost || record.price);
+  const groupedRecords = new Map();
+  rows.forEach((row, rowIndex) => {
+    const date = formatDate(readCell(row, ["วันที่", "date", "Date"]));
+    const name = readText(row, ["ชื่อลูกค้า", "name", "Name"]);
+    const cost = readNumber(row, ["ราคาทุน", "cost", "Cost"]);
+    const price = readNumber(row, ["ราคาขาย", "price", "Price", "sale"]);
+    if (!(name || date || cost || price)) return;
+
+    const key = name && date ? JSON.stringify([name, date]) : `row:${rowIndex}`;
+    const existing = groupedRecords.get(key);
+    if (existing) {
+      existing.cost = roundMoney(existing.cost + cost);
+      existing.price = roundMoney(existing.price + price);
+      return;
+    }
+    groupedRecords.set(key, { id: createId(), date, name, cost, price, fileId });
+  });
+  const newRecords = [...groupedRecords.values()];
 
   const newEntries = [];
   const reservedNumbers = new Set();

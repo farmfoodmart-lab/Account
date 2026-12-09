@@ -58,7 +58,9 @@
       <label>ถึง <input type="date" id="journal-entry-filter-end-date"></label>
       <label>ประเภท <select id="journal-entry-filter-kind"><option value="">ทั้งหมด</option><option value="general">รายการทั่วไป</option><option value="adjusting">รายการปรับปรุง</option><option value="closing">รายการปิดบัญชี</option></select></label>
       <label class="grow">ค้นหา <input type="search" id="journal-entry-filter-text" placeholder="เลขที่ / คำอธิบาย / ลูกค้า / บัญชี / จำนวนเงิน"></label>
-      <div class="bar-end"><button type="button" id="journal-entry-filter-month" class="secondary">เดือนนี้</button><button type="button" id="journal-entry-filter-clear" class="ghost">ล้างตัวกรอง</button></div>
+      <label class="check switch" title="ปิด = เรียงรายการล่าสุดอยู่บนสุด (จากใหม่ไปเก่า) · เปิด = เรียงจากเก่าไปใหม่ตามวันที่และเวลา"><input type="checkbox" id="journal-sort-ascending"><span class="switch-track" aria-hidden="true"></span><span>เรียงตามวันที่</span></label>
+      <button type="button" id="journal-entry-filter-month" class="secondary">เดือนนี้</button>
+      <div class="bar-end"><button type="button" id="journal-entry-filter-clear" class="ghost">ล้างตัวกรอง</button></div>
     </div>
     <div id="journal-list"><div class="skeleton"></div></div>
   </main>
